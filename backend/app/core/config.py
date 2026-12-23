@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     frontend_dist: str = ""
     docs_dir: str = ""
     enable_api_docs: bool = True
-    platform_admin_url: str = "http://127.0.0.1:5174"
+    platform_admin_url: str = "http://127.0.0.1:8100"
     platform_handoff_secret: str = "dev-only-platform-handoff-secret-change-me"
 
     # 生产收款必须由渠道接入完成后显式打开，测试渠道永远不会在 production 启用。

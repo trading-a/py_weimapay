@@ -2,9 +2,13 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, urlsplit
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from app.core.db import SessionLocal
 from app.core.timeutil import now_utc
 from app.models import AppPushLog, NotificationAttempt, NotificationJob
+from frontend_host import mount_platform_frontend
 
 
 def _admin_login(client):
@@ -79,7 +83,7 @@ def test_portal_platform_entry_requires_marker_and_handoffs_to_separate_admin(ad
     entry = merchant_client.get("/api/auth/platform-entry", follow_redirects=False)
     assert entry.status_code == 302
     target = urlsplit(entry.headers["location"])
-    assert target.port == 5174 and target.path == "/sso"
+    assert target.port == 8100 and target.path == "/sso"
     token = parse_qs(target.query)["token"][0]
 
     # 短时凭据只能换取独立后台自己的 JWT；商户 Cookie 不能访问平台 API。
@@ -193,3 +197,48 @@ def test_admin_notification_detail_exposes_http_packet_history(admin_client, env
     assert attempts[0]["response_body"] == "success"
     assert attempts[0]["duration_ms"] == 123
     assert attempts[0]["success"] is True
+
+
+def test_platform_frontend_and_api_share_one_port(tmp_path):
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir(parents=True)
+    index_html = '<!doctype html><html><body><div id="app"></div></body></html>'
+    (dist / "index.html").write_text(index_html, encoding="utf-8")
+    (dist / "favicon.svg").write_text("<svg></svg>", encoding="utf-8")
+    (assets / "index-demo.js").write_text("console.log('platform admin')", encoding="utf-8")
+
+    test_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @test_app.get("/api/v1/ping")
+    def ping():
+        return {"ok": True}
+
+    @test_app.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    assert mount_platform_frontend(test_app, dist) is True
+    with TestClient(test_app) as client:
+        root = client.get("/")
+        assert root.status_code == 200
+        assert root.text == index_html
+
+        deep_link = client.get("/payment/app-push?outcome=accepted")
+        assert deep_link.status_code == 200
+        assert deep_link.text == index_html
+        assert client.get("/sso?token=test").text == index_html
+        assert client.get("/favicon.svg").text == "<svg></svg>"
+        assert "platform admin" in client.get("/assets/index-demo.js").text
+
+        assert client.get("/api/v1/ping").json() == {"ok": True}
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/api/v1/missing").status_code == 404
+        assert client.get("/docs").status_code == 404
+        assert client.get("/assets/missing.js").status_code == 404
+        assert client.get("/missing.png").status_code == 404
+
+    unbuilt_app = FastAPI()
+    assert mount_platform_frontend(unbuilt_app, tmp_path / "missing-dist") is False
+    with TestClient(unbuilt_app) as client:
+        assert client.get("/").status_code == 404

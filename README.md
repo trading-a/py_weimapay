@@ -20,8 +20,8 @@
   - `app.gateway.main`：旧接口、新 V1 接口、移动 App 收款上报 `/appPush`、托管收银台、渠道适配层和私有服务接口。
   - `app.cli worker`：网关的到期处理、通知投递和重发。它和 API 用同一份代码、分别启动，不依赖管理服务。
   - `app.management.main`：商户门户、商户认证和商户工作台 API；不含平台管理页面或平台权限。
-  - `platform_admin/backend`：独立平台运营后台（`py-admin-framework` 底座 + 支付平台业务接口），默认 8100；有自己的平台员工账号库和 JWT。
-  - `platform_admin/frontend`：独立平台员工前端，默认开发地址 <http://127.0.0.1:5174>，和商户工作台不共用布局、菜单或会话。
+  - `platform_admin/backend`：独立平台运营后台（`py-admin-framework` 底座 + 支付平台业务接口），默认 8100 同时提供页面和 API；有自己的平台员工账号库和 JWT。
+  - `platform_admin/frontend`：独立平台员工前端，构建后由平台后台 8100 同端口托管；5174 仅用于开发热更新。它和商户工作台不共用布局、菜单或会话。
   - 管理通过数据库读取网关统计，不调用网关发布页面；退款和重发通知才调用只开放给内网的网关接口。网关从不反向调用管理。
 - **商户门户与商户工作台**：官网、注册登录和 `/console` 只服务商户。平台审核、渠道管理、跨商户订单和平台审计不在商户工作台展示，也不能通过商户后端调用。商户可以在多个自己所属的商户工作空间之间切换。
 - **平台运营后台**：基于 `py-admin-framework` 单独开发，使用平台员工账号、独立 RBAC/菜单/JWT 和操作日志；包含运营总览、商户审核、渠道管理、跨商户只读应用概览、全平台订单/退款、异步通知监控、AppPush 监控、二维码资产、数据统计和业务审计。框架自带的公告/客户示例、部门管理、数据权限范围控制、字典管理、参数配置和示例仪表盘已彻底删除，只保留员工、角色、菜单和系统日志；支付业务只按 RBAC 权限码判断。
@@ -67,7 +67,7 @@ backend/
 frontend/        Vue 3 + TypeScript + Element Plus
 platform_admin/
   backend/       基于 py-admin-framework 的独立平台后台（员工账号库、RBAC、JWT、支付运营 API）
-  frontend/      独立平台员工前端（5174）
+  frontend/      独立平台员工前端（默认由 8100 托管，开发可 5174）
 ocr_service/     可选的二维码 OCR 辅助服务与旧平台模型
 docs/            接口与架构说明
 scripts/         数据库检查脚本
@@ -124,7 +124,7 @@ cd .\backend
 
 | 用途 | 邮箱 | 密码 | 登录位置 |
 |---|---|---|---|
-| 平台管理员入口 + 独立后台账号 | `admin@weimapay.local` | `Admin@123456` | 门户登录后点击“平台管理”，或直接访问独立后台 5174 |
+| 平台管理员入口 + 独立后台账号 | `admin@weimapay.local` | `Admin@123456` | 门户登录后点击“平台管理”，或直接访问独立后台 8100 |
 | 已启用商户所有者 | `merchant@weimapay.local` | `Merchant@123456` | 商户门户 <http://127.0.0.1:8000> |
 | 待审核商户所有者 | `pending@weimapay.local` | `Pending@123456` | 商户门户 <http://127.0.0.1:8000> |
 
@@ -141,18 +141,17 @@ cd .\backend
 
 需要自动识别二维码时再启动 `.\start_ocr.bat`。从旧版本升级后，需要执行 `.\migrate_db.bat` 应用最新控制面迁移。
 
-商户前端已构建时会由商户管理服务直接托管，访问 <http://127.0.0.1:8000>；开发时访问 Vite 的 5173。只部署网关时不需要启动商户端进程。收银台由网关自己的 `/c/...` 页面提供，不依赖管理进程。
+商户前端已构建时会由商户管理服务在 `8000` 同端口直接托管页面和 API，访问 <http://127.0.0.1:8000>；5173 仅是开发热更新服务，正常运行时不需要。只部署网关时不需要启动商户端进程。收银台由网关自己的 `/c/...` 页面提供，不依赖管理进程。
 
-平台运营后台是独立的两个进程，使用独立员工账号库：
+平台运营后台使用独立员工账号库。构建一次平台前端后，由 `8100` 同时提供页面和 API，只需启动一个端口：
 
 ```powershell
 Copy-Item .\backend\.env .\platform_admin\backend\.env   # 共用业务库、网关服务凭据和 OCR 配置
 .\init_platform_admin.bat                                # 建 pa_* 表、支付运营菜单和平台管理员账号
-.\start_platform_admin.bat                               # http://127.0.0.1:8100
-.\start_platform_admin_frontend.bat                      # http://127.0.0.1:5174
+.\start_platform_admin.bat                               # 页面和 API：http://127.0.0.1:8100
 ```
 
-平台后台直接访问 <http://127.0.0.1:5174>，默认开发账号 `admin@weimapay.local` / `Admin@123456`。平台后台详情见 [platform_admin/README.md](platform_admin/README.md)。
+平台后台直接访问 <http://127.0.0.1:8100>，默认开发账号 `admin@weimapay.local` / `Admin@123456`。缺少前端构建时启动脚本会先执行构建；需要前端热更新时才另开 `.\start_platform_admin_frontend.bat`（5174），普通运行不需要。平台后台详情见 [platform_admin/README.md](platform_admin/README.md)。
 
 健康检查：网关、商户管理有 `/healthz`、`/readyz`，平台后台有 `/health`、`/ready`。开发环境还提供 `/docs`（网关）、`/api/docs`（商户后端）、`/docs`（平台后端）方便查看路由。
 
@@ -265,9 +264,9 @@ $env:WM_TEST_DATABASE_URL = 'mysql+pymysql://user:password@127.0.0.1:3306/py_wei
 本次工作区实测结果：
 
 - 商户后端：SQLite `27 passed, 2 skipped`（并发用例由服务型数据库验证）；本机 MySQL 5.7.36 `29 passed`。覆盖 appPush 成功确认、验签失败/过期/无订单留痕、签名错误数据包保存，以及异步通知每次 HTTP 请求/响应包。
-- 独立平台后台：`cd platform_admin\backend; ..\..\.venv\Scripts\python.exe -m pytest -q tests` → `4 passed`，使用独立 SQLite 测试库验证平台库和业务库连接、AppPush 监控/协议管理员隔离、通知数据包详情。
+- 独立平台后台：`cd platform_admin\backend; ..\..\.venv\Scripts\python.exe -m pytest -q tests` → `5 passed`，使用独立 SQLite 测试库验证平台库和业务库连接、AppPush 监控/协议管理员隔离、通知数据包详情，以及 8100 单端口的静态资源、SPA 回退和 API 路由隔离。
 - 商户前端 `vue-tsc`、Vite 构建和平台后台前端 `vue-tsc`、Vite 7 构建均通过。
-- Playwright 浏览器：普通商户账号的商户侧栏没有“平台管理”；平台管理员入口账号登录商户门户后多出“平台管理”入口，点击后经 `/sso` 自动进入独立平台后台（5174），平台后台 12 个运营/协议页面及 AppPush 监控、异步通知数据包详情均能加载，无 JavaScript/API 错误。商户侧已不存在商户审核、支付渠道、业务审计、跨商户筛选或平台管理页面。旧的平台管理员浏览器记录属于拆分前历史，新架构过程见 [平台运营后台说明](platform_admin/README.md)。
+- Playwright 浏览器：普通商户账号的商户侧栏没有“平台管理”；平台管理员入口账号登录商户门户后多出“平台管理”入口，点击后经 `/sso` 自动进入独立平台后台（8100），平台后台 12 个运营/协议页面及 AppPush 监控、异步通知数据包详情均能加载，无 JavaScript/API 错误。商户侧已不存在商户审核、支付渠道、业务审计、跨商户筛选或平台管理页面。旧的平台管理员浏览器记录属于拆分前历史，新架构过程见 [平台运营后台说明](platform_admin/README.md)。
 
 构建前端：
 
@@ -290,7 +289,7 @@ npm run build
 | `WM_SERVICE_TOKEN` | 管理调用网关私有接口的身份凭据 |
 | `WM_OCR_SERVICE_URL` / `WM_OCR_SERVICE_TOKEN` | 可选 OCR 服务地址和共享识别凭据 |
 | `WM_DOCS_DIR` | 网站接口文档的 Markdown 目录；默认是仓库根目录的 `docs/` |
-| `WM_PLATFORM_ADMIN_URL` | 平台管理入口跳转的独立后台前端地址，默认 `http://127.0.0.1:5174` |
+| `WM_PLATFORM_ADMIN_URL` | 平台管理入口跳转的独立后台地址，默认 `http://127.0.0.1:8100` |
 | `WM_PLATFORM_HANDOFF_SECRET` | 商户门户到独立平台后台的 60 秒短时登录凭据 HMAC 密钥；生产必须为随机值，两边一致 |
 | `WM_GATEWAY_PUBLIC_URL` | 拼出收银台地址；必须是客户能访问的地址 |
 | `WM_GATEWAY_INTERNAL_URL` | 管理进程访问网关私有接口的地址 |

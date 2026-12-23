@@ -4,8 +4,8 @@
 
 | 项目 | 商户工作台 | 平台运营后台 |
 |---|---|---|
-| 后端 | `backend/`，默认 8000 | `platform_admin/backend/`，默认 8100 |
-| 前端 | `frontend/`，默认 8000 托管 | `platform_admin/frontend/`，开发 5174 |
+| 后端 | `backend/`，默认 8000 | `platform_admin/backend/`，默认 8100，同时提供页面和 API |
+| 前端 | `frontend/`，默认 8000 同端口托管 | `platform_admin/frontend/`，构建后由 8100 同端口托管；5174 仅用于开发热更新 |
 | 认证 | 商户账号 Cookie + 会话 | 独立平台员工账号 JWT + RBAC |
 | 数据 | 仅当前商户 | 全平台、按权限操作 |
 
@@ -55,14 +55,16 @@ cd ..\..
 
 默认开发账号：`admin@weimapay.local` / `Admin@123456`。生产必须通过 `PLATFORM_ADMIN_PASSWORD` 设置高强度密码，并修改 `ADMIN_JWT_SECRET`、`ADMIN_APP_SECRET`。
 
-启动后端和前端：
+构建一次平台前端，之后由 `8100` 同时提供页面和 API（缺少 `dist/index.html` 时启动脚本会先执行构建）：
 
 ```powershell
-.\start_platform_admin.bat          # 8100
-.\start_platform_admin_frontend.bat # 5174
+cd .\platform_admin\frontend
+npm run build
+cd ..\..
+.\start_platform_admin.bat # 页面和 API：http://127.0.0.1:8100
 ```
 
-平台后台接口文档：`http://127.0.0.1:8100/docs`（开发环境）。生产可构建 `platform_admin/frontend` 由 Nginx 托管，`/api` 反向代理到 8100。
+平台后台直接访问 <http://127.0.0.1:8100>，接口文档在 `http://127.0.0.1:8100/docs`（开发环境）。需要前端热更新时才另开 `.\start_platform_admin_frontend.bat`（5174）；普通开发和部署不需要它。生产也可由 Nginx 托管构建产物并反向代理 `/api` 到 8100，但不再需要额外前端端口。
 
 ## 平台管理员入口
 
@@ -72,7 +74,7 @@ cd ..\..
 
 - 平台管理员入口账号（商户门户）：`admin@weimapay.local` / `Admin@123456`。
 - 平台员工库账号（独立后台直接登录或 SSO）：同一邮箱和密码；部署时必须修改。
-- 相关环境变量：`WM_PLATFORM_ADMIN_URL`（默认 `http://127.0.0.1:5174`）和 `WM_PLATFORM_HANDOFF_SECRET`；平台后台和商户后台需要配置相同的 handoff secret。生产环境必须使用随机值。
+- 相关环境变量：`WM_PLATFORM_ADMIN_URL`（默认 `http://127.0.0.1:8100`，即平台后台页面与 API 的同端口地址）和 `WM_PLATFORM_HANDOFF_SECRET`；平台后台和商户后台需要配置相同的 handoff secret。生产环境必须使用随机值。
 
 ## 边界
 

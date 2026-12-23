@@ -2,6 +2,8 @@ app:
   name: 微码支付平台运营后台
   debug: true
   cors_origins:
+    - http://localhost:8100
+    - http://127.0.0.1:8100
     - http://localhost:5174
     - http://127.0.0.1:5174
   secret_key: ${ADMIN_APP_SECRET:py-admin-framework-dev-secret-change-me-0123456789}
