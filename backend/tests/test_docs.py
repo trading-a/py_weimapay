@@ -20,6 +20,8 @@ def test_public_docs_are_served_from_markdown_single_source(management):
         source = (root / f"{slug}.md").read_text(encoding="utf-8")
         assert body["markdown"] == source
         assert "## 接入示例" in body["markdown"]
+        assert "## 新商户先看：支付原理与完整流程" in body["markdown"]
+        assert "return_url" in body["markdown"] or "returnUrl" in body["markdown"]
         raw = management.get(f"/api/integration-docs/{slug}/raw")
         assert raw.status_code == 200
         assert raw.text == source
