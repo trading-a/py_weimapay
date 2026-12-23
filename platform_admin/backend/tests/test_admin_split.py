@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+from urllib.parse import parse_qs, urlsplit
+
+from app.core.db import SessionLocal
+from app.core.timeutil import now_utc
+from app.models import AppPushLog, NotificationAttempt, NotificationJob
+
+
+def _admin_login(client):
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin@weimapay.local", "password": "Admin@123456"},
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['data']['access_token']}"}
+
+
+def test_independent_admin_login_and_business_apis(admin_client, env):
+    assert admin_client.get("/api/v1/payment-admin/overview").status_code == 401
+    headers = _admin_login(admin_client)
+    for path in (
+        "/api/v1/payment-admin/overview",
+        "/api/v1/payment-admin/statistics",
+        "/api/v1/payment-admin/merchants",
+        "/api/v1/payment-admin/channels",
+        "/api/v1/payment-admin/apps",
+        "/api/v1/payment-admin/payments",
+        "/api/v1/payment-admin/refunds",
+        "/api/v1/payment-admin/notifications",
+        "/api/v1/payment-admin/qrcodes",
+        "/api/v1/payment-admin/audit",
+    ):
+        response = admin_client.get(path, headers=headers)
+        assert response.status_code == 200, f"{path}: {response.text[:300]}"
+        assert response.json()["code"] == 0
+
+    listing = admin_client.get("/api/v1/payment-admin/merchants", headers=headers).json()["data"]
+    assert any(item["id"] == env["merchant_id"] for item in listing["items"])
+
+    approved = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{env['merchant_id']}/approve",
+        headers=headers,
+        json={"reason": "平台后台审核通过"},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["data"]["status"] == "active"
+    suspended = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{env['merchant_id']}/suspend",
+        headers=headers,
+        json={"reason": "平台后台测试暂停"},
+    )
+    assert suspended.status_code == 200, suspended.text
+    assert suspended.json()["data"]["status"] == "suspended"
+
+
+def test_portal_platform_entry_requires_marker_and_handoffs_to_separate_admin(admin_client, merchant_client, env):
+    # 普通商户账号没有平台入口。
+    owner_login = merchant_client.post(
+        "/api/auth/login", json={"email": "owner@split.test", "password": "Owner@123456"}
+    )
+    assert owner_login.status_code == 200
+    assert owner_login.json()["platform_admin_entry"] is False
+    assert merchant_client.get("/api/auth/platform-entry", follow_redirects=False).status_code == 403
+
+    # 平台管理员入口账号能看到门户入口标记，但商户后端不授予任何平台权限。
+    entry_login = merchant_client.post(
+        "/api/auth/login", json={"email": env["marker_email"], "password": "Admin@123456"}
+    )
+    assert entry_login.status_code == 200
+    me = entry_login.json()
+    assert me["platform_admin_entry"] is True
+    assert me["is_platform"] is False
+    assert not any(item.startswith("platform:") for item in me["permissions"])
+    assert me["active_scope"]["type"] != "platform"
+    assert merchant_client.get("/api/console/merchants").json()["items"] == []
+    assert merchant_client.get("/api/console/audit").status_code == 403
+
+    entry = merchant_client.get("/api/auth/platform-entry", follow_redirects=False)
+    assert entry.status_code == 302
+    target = urlsplit(entry.headers["location"])
+    assert target.port == 5174 and target.path == "/sso"
+    token = parse_qs(target.query)["token"][0]
+
+    # 短时凭据只能换取独立后台自己的 JWT；商户 Cookie 不能访问平台 API。
+    assert admin_client.get("/api/v1/payment-admin/merchants").status_code == 401
+    handoff = admin_client.post("/api/v1/auth/handoff", json={"token": token})
+    assert handoff.status_code == 200, handoff.text
+    admin_headers = {"Authorization": f"Bearer {handoff.json()['data']['access_token']}"}
+    assert admin_client.get("/api/v1/payment-admin/merchants", headers=admin_headers).status_code == 200
+    forged = token[:-1] + ("1" if token[-1] != "1" else "2")
+    assert admin_client.post("/api/v1/auth/handoff", json={"token": forged}).status_code == 403
+
+
+def test_admin_app_push_monitor_and_admin_only_protocol(admin_client, merchant_client):
+    with SessionLocal() as db:
+        row = AppPushLog(
+            mid="10001",
+            legacy_type=1,
+            price_text="1.00",
+            timestamp_text="1798000000",
+            outcome="accepted",
+            success=True,
+            response_code=1,
+            message="成功",
+            request_method="POST",
+            request_url="http://127.0.0.1:8001/appPush",
+            client_ip="127.0.0.1",
+            request_headers='{"content-type":"application/x-www-form-urlencoded"}',
+            request_params='{"id":"10001","price":"1.00","sign":"abc"}',
+            request_body="id=10001&price=1.00&sign=abc",
+            response_body='{"code":1,"msg":"成功","data":null}',
+            duration_ms=12,
+        )
+        db.add(row)
+        db.commit()
+        log_id = row.id
+
+    headers = _admin_login(admin_client)
+    listing = admin_client.get("/api/v1/payment-admin/app-push", headers=headers)
+    assert listing.status_code == 200, listing.text
+    assert any(item["id"] == log_id for item in listing.json()["data"]["items"])
+    summary = admin_client.get("/api/v1/payment-admin/app-push/summary", headers=headers)
+    assert summary.status_code == 200
+    assert summary.json()["data"]["accepted"] >= 1
+    detail = admin_client.get(f"/api/v1/payment-admin/app-push/{log_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"]["request"]["params"]["sign"] == "abc"
+    assert detail.json()["data"]["response"]["body"]["code"] == 1
+
+    # 协议只在平台管理员后端，公开文档白名单和商户端都没有。
+    assert admin_client.get("/api/v1/payment-admin/app-push/protocol").status_code == 401
+    protocol = admin_client.get("/api/v1/payment-admin/app-push/protocol", headers=headers)
+    assert protocol.status_code == 200, protocol.text
+    assert protocol.json()["data"]["admin_only"] is True
+    assert "md5(type + price + t + legacy_key)" in protocol.json()["data"]["markdown"]
+    public_docs = merchant_client.get("/api/integration-docs")
+    assert public_docs.status_code == 200
+    assert all("app" not in item["slug"] for item in public_docs.json()["items"])
+    assert merchant_client.get("/api/integration-docs/app-push-protocol").status_code == 404
+
+
+def test_admin_notification_detail_exposes_http_packet_history(admin_client, env):
+    now = now_utc()
+    with SessionLocal() as db:
+        job = NotificationJob(
+            event_id="evt_packet_detail_test",
+            event_type="payment.succeeded",
+            mode="legacy",
+            payment_id=0,
+            merchant_id=env["merchant_id"],
+            app_id=0,
+            request_url="http://merchant.test/notify?price=1.00",
+            request_body="",
+            status="delivered",
+            attempts=1,
+            next_attempt_at=now,
+            delivered_at=now,
+        )
+        db.add(job)
+        db.flush()
+        db.add(
+            NotificationAttempt(
+                job_id=job.id,
+                event_id=job.event_id,
+                attempt_no=1,
+                started_at=now,
+                finished_at=now,
+                duration_ms=123,
+                request_method="GET",
+                request_url="http://merchant.test/notify?price=1.00",
+                request_headers='{"User-Agent":"Weimapay-Legacy/1.0"}',
+                request_body="",
+                response_status=200,
+                response_headers='{"content-type":"text/plain"}',
+                response_body="success",
+                success=True,
+                error_message="",
+            )
+        )
+        db.commit()
+        job_id = job.id
+
+    headers = _admin_login(admin_client)
+    detail = admin_client.get(
+        f"/api/v1/payment-admin/notifications/{job_id}", headers=headers
+    )
+    assert detail.status_code == 200, detail.text
+    attempts = detail.json()["data"]["attempts"]
+    assert len(attempts) == 1
+    assert attempts[0]["request_method"] == "GET"
+    assert attempts[0]["response_status"] == 200
+    assert attempts[0]["response_body"] == "success"
+    assert attempts[0]["duration_ms"] == 123
+    assert attempts[0]["success"] is True

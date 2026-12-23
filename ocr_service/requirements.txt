@@ -1,0 +1,8 @@
+# cnocr 2.3.3 是当前可安装在 Python 3.12 的版本；旧项目锁定的 2.2.2.1 面向 Python 3.8。
+cnocr[ort-cpu]==2.3.3
+rapidocr==3.9.1
+opencv-python-headless>=4.9
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+python-multipart>=0.0.9,<1
+Pillow>=10

@@ -1,0 +1,48 @@
+{
+  "browser": "Google Chrome",
+  "driver": "Playwright (headless)",
+  "viewport": "1440x1000",
+  "merchant_account": "merchant@weimapay.local",
+  "pay_id": "BROWSER-1798041303",
+  "order_id": "202612232355036472",
+  "amount": "12.34",
+  "gateway_url": "http://127.0.0.1:8001",
+  "management_url": "http://127.0.0.1:8000",
+  "legacy_callback": {
+    "path": "/legacy",
+    "query": {
+      "mid": "10001",
+      "payId": "BROWSER-1798041303",
+      "param": "browser-e2e",
+      "type": "1",
+      "price": "12.34",
+      "reallyPrice": "12.34",
+      "sign": "6de17f555f65627ca26e5b2a7c1f8da8"
+    },
+    "signature_verified": true,
+    "delivery_status": "delivered",
+    "http_status": 200
+  },
+  "old_get_order_state_after_callback": 1,
+  "merchant_return_page_reached": true,
+  "refund": {
+    "amount": 300,
+    "status": "succeeded",
+    "reason": "浏览器测试部分退款"
+  },
+  "payment_refunded_amount": 300,
+  "browser_console_errors": [],
+  "screenshots": [
+    "01-console-dashboard.png",
+    "02-app-config-dialog.png",
+    "03-apps-callback-registered.png",
+    "04-checkout-select-channel.png",
+    "05-checkout-waiting.png",
+    "06-merchant-return-page.png",
+    "07-console-payment-paid.png",
+    "08-payment-detail-paid.png",
+    "09-refund-dialog.png",
+    "10-payment-detail-refunded.png"
+  ]
+}
+

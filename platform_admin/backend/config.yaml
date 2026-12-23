@@ -1,0 +1,33 @@
+app:
+  name: 微码支付平台运营后台
+  debug: true
+  cors_origins:
+    - http://localhost:5174
+    - http://127.0.0.1:5174
+  secret_key: ${ADMIN_APP_SECRET:py-admin-framework-dev-secret-change-me-0123456789}
+  timezone: Asia/Shanghai
+
+jwt:
+  algorithm: HS256
+  issuer: weimapay-platform-admin
+  secret: ${ADMIN_JWT_SECRET:py-admin-framework-jwt-secret-change-me-0123456789}
+  access_expire_minutes: 30
+  refresh_expire_days: 7
+
+security:
+  bcrypt_rounds: 12
+  password_min_length: 12
+
+database:
+  # 平台后台自己的账号、RBAC、菜单和操作日志库。与商户业务库分离。
+  url: "sqlite:///./data/platform_admin.db"
+  # url: "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/py_admin_framework"
+  # 所有表统一前缀（含示例表与 alembic_version），可改为 mysys_ 等
+  # 修改前缀后必须重建数据库，已有库不能直接 upgrade
+  table_prefix: "pa_"
+  echo: false
+  pool_size: 10
+  pool_recycle: 3600
+
+logging:
+  level: INFO

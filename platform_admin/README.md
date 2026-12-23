@@ -1,0 +1,81 @@
+# 微码支付平台运营后台
+
+基于 `py-admin-framework` 拆出的独立平台员工后台。它和商户工作台是两个独立后台：
+
+| 项目 | 商户工作台 | 平台运营后台 |
+|---|---|---|
+| 后端 | `backend/`，默认 8000 | `platform_admin/backend/`，默认 8100 |
+| 前端 | `frontend/`，默认 8000 托管 | `platform_admin/frontend/`，开发 5174 |
+| 认证 | 商户账号 Cookie + 会话 | 独立平台员工账号 JWT + RBAC |
+| 数据 | 仅当前商户 | 全平台、按权限操作 |
+
+平台后台使用平台员工自己的账号库（框架表 `pa_*`，默认 `backend/data/platform_admin.db`）；业务读写使用与商户后端相同的支付数据库（`WM_DATABASE_URL`）。两个数据库互不共享会话。
+
+## 已迁移的平台功能
+
+- 运营总览：成功收款、退款、费用、商户概况、待审核商户、最近支付单。
+- 商户审核：平台审核通过、暂停、重新启用。
+- 支付渠道：查看测试渠道，停用/启用并重新发布应用配置。
+- 应用概览：跨商户只读查看接入号、V1 Key ID、渠道、费率；不显示或管理密钥。
+- 支付订单：跨商户搜索、状态/渠道/日期筛选、查看尝试/退款/通知，平台发起退款。
+- 退款记录、异步通知监控（任务状态、每次实际 HTTP 投递的请求头/请求体、响应码/响应体、耗时、成功确认标准、重发）、二维码资产（新增/编辑/识别/启停/删除）、数据统计、业务审计。
+- AppPush 监控：查看移动 App `/appPush` 上报是否到达、验签/时间戳/订单匹配结果、请求响应原始数据包、命中的支付单和后续商户通知投递结果。每一次请求都会留痕，包括失败请求。
+- AppPush 协议说明：原型接口、鉴权签名、时间戳窗口、订单匹配和响应规则只在平台后台 `支付运营 → AppPush 协议说明` 页面提供；接口要求平台员工 JWT 并具备 `payment:app_push:docs` 权限。商户门户和公开接口文档不列出该协议。
+- 框架自带的平台员工、角色、菜单、操作日志和登录日志、个人中心。
+- 已从平台后台**彻底删除**框架示例模块（公告管理、客户管理）、部门管理、数据权限范围控制（角色 `data_scope`、部门数据范围、`role_dept`、自定义数据部门）、字典管理、参数配置、示例仪表盘及其 API/服务/模型/菜单/前端页面。支付接口只按 RBAC 权限码判断，不做任何部门或数据范围过滤。
+
+商户后端已经移除平台菜单、平台前端页面，并在认证层忽略旧 `platform_role` 授予的平台权限。
+
+AppPush 关键链路为：移动端监控 `POST /appPush` → 平台验签并记录 `pay_app_push_logs` → 匹配待支付单 → 确认支付 → 创建商户异步通知任务 → worker 投递并记录 `pay_notification_attempts`。管理员可在 AppPush 详情直接看到命中的支付单和后续通知状态，在“异步通知监控”查看每次商户 HTTP 请求/响应包。
+
+## 启动
+
+平台后台的业务连接配置在 `platform_admin/backend/.env`。本地可直接从商户后端复制，以访问同一个业务库、网关和 OCR：
+
+```powershell
+Copy-Item .\backend\.env .\platform_admin\backend\.env
+```
+
+安装依赖（框架额外需要 PyJWT，已包含在根 `requirements` 安装说明中）：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r .\platform_admin\backend\requirements.txt
+cd .\platform_admin\frontend
+npm install
+cd ..\..
+```
+
+初始化平台员工库、菜单和平台管理员账号：
+
+```powershell
+.\init_platform_admin.bat
+```
+
+> 本次清理删除了 `pa_dept`、`pa_role_dept`、`pa_demo_*`、`pa_dict_*`、`pa_sys_config` 等表和 `pa_role.data_scope`、`pa_user.dept_id` 字段，平台员工库使用新的精简初始迁移。旧的 `data/platform_admin.db` 不要复用；本地已重建，其他环境请在确认没有需保留的平台员工数据后删除旧库并重新运行 `init_platform_admin.bat`。
+
+默认开发账号：`admin@weimapay.local` / `Admin@123456`。生产必须通过 `PLATFORM_ADMIN_PASSWORD` 设置高强度密码，并修改 `ADMIN_JWT_SECRET`、`ADMIN_APP_SECRET`。
+
+启动后端和前端：
+
+```powershell
+.\start_platform_admin.bat          # 8100
+.\start_platform_admin_frontend.bat # 5174
+```
+
+平台后台接口文档：`http://127.0.0.1:8100/docs`（开发环境）。生产可构建 `platform_admin/frontend` 由 Nginx 托管，`/api` 反向代理到 8100。
+
+## 平台管理员入口
+
+平台管理员仍然可以在商户门户使用账号登录；商户后端只把该账号识别为“平台管理入口”（`platform_admin_entry`），不给它任何平台管理权限，也不把平台菜单放进商户工作台。侧栏会多一个“平台管理”入口。
+
+点击入口时，商户后端校验登录会话并签发 **60 秒 HMAC 短时凭据**，跳转到独立后台的 `/sso` 页面，由平台后台校验凭据并换取自己的 JWT。凭据的 `sub` 必须匹配平台库中的员工用户名，所以仅修改商户后端 `platform_role` 不能获得平台权限。
+
+- 平台管理员入口账号（商户门户）：`admin@weimapay.local` / `Admin@123456`。
+- 平台员工库账号（独立后台直接登录或 SSO）：同一邮箱和密码；部署时必须修改。
+- 相关环境变量：`WM_PLATFORM_ADMIN_URL`（默认 `http://127.0.0.1:5174`）和 `WM_PLATFORM_HANDOFF_SECRET`；平台后台和商户后台需要配置相同的 handoff secret。生产环境必须使用随机值。
+
+## 边界
+
+- 平台管理员不能以平台角色进入商户应用管理、成员管理或商户设置；应用凭据由对应商户成员维护。
+- 商户成员不会获得平台菜单或平台权限。
+- 平台后台操作会同时写入框架操作日志和业务审计（`actor_type=platform_admin`）。

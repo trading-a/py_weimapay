@@ -1,0 +1,1067 @@
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.responses import Response
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from admin_framework.core.deps import AuthContext, require_perm
+from admin_framework.core.exceptions import BusinessError, NotFoundError
+from admin_framework.core.response import page_data, success
+from admin_framework.utils.operation_log import operation_log
+
+from app.core.db import SessionLocal as BusinessSession
+from app.core.errors import AppError
+from app.core.timeutil import iso_utc, local_day_start_utc, now_utc
+from app.models import (
+    AppPushLog,
+    AuditLog,
+    ChannelAccount,
+    Merchant,
+    MerchantApp,
+    NotificationAttempt,
+    NotificationJob,
+    Payment,
+    PaymentAttempt,
+    QrCode,
+    Refund,
+)
+from app.services.control import republish_all, republish_merchant, serialize_merchant
+from app.services.internal_client import gateway_request
+from app.services.notifications import redact_notification_url
+from app.services.payments import (
+    money_from_decimal,
+    serialize_attempt,
+    serialize_payment,
+    serialize_refund,
+)
+from app.services.qrcodes import (
+    create_qrcode,
+    recognize_qrcode,
+    replace_qrcode_image,
+    serialize_qrcode,
+    update_qrcode,
+)
+from app.services.reports import overview as build_overview
+from app.services.reports import statistics as build_statistics
+
+router = APIRouter(prefix="/payment-admin", tags=["支付平台运营"])
+
+
+def get_business_db():
+    db = BusinessSession()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _audit(
+    db: Session,
+    auth: AuthContext,
+    action: str,
+    *,
+    merchant_id: int | None = None,
+    target_type: str = "",
+    target_id: str = "",
+    detail: str = "",
+    request: Request | None = None,
+) -> None:
+    db.add(
+        AuditLog(
+            actor_user_id=auth.user.id,
+            actor_type="platform_admin",
+            merchant_id=merchant_id,
+            action=action,
+            target_type=target_type,
+            target_id=str(target_id)[:80],
+            detail=str(detail)[:4000],
+            ip_address=(request.client.host if request and request.client else "") or "",
+        )
+    )
+
+
+def _merchant_names(db: Session) -> dict[int, str]:
+    return {row.id: row.name for row in db.scalars(select(Merchant))}
+
+
+def _enrich_payment(db: Session, payment: Payment) -> dict:
+    data = serialize_payment(payment)
+    merchant = db.get(Merchant, payment.merchant_id)
+    app = db.get(MerchantApp, payment.app_id)
+    data["merchant_name"] = merchant.name if merchant else "未知商户"
+    data["app_name"] = app.name if app else payment.app_public_id
+    return data
+
+
+def _enrich_refund(db: Session, refund: Refund, payment: Payment | None = None) -> dict:
+    data = serialize_refund(refund)
+    payment = payment or db.get(Payment, refund.payment_id)
+    data["payment_public_id"] = payment.public_id if payment else None
+    data["order_no"] = payment.order_no if payment else None
+    data["merchant_order_no"] = payment.merchant_order_no if payment else None
+    merchant = db.get(Merchant, refund.merchant_id)
+    data["merchant_name"] = merchant.name if merchant else "未知商户"
+    return data
+
+
+def _job_view(
+    job: NotificationJob,
+    payment: Payment | None = None,
+    merchant: Merchant | None = None,
+    app: MerchantApp | None = None,
+) -> dict:
+    return {
+        "id": job.id,
+        "event_id": job.event_id,
+        "event_type": job.event_type,
+        "mode": job.mode,
+        "merchant_id": job.merchant_id,
+        "merchant_name": merchant.name if merchant else "未知商户",
+        "app_id": job.app_id,
+        "app_name": app.name if app else "未知应用",
+        "payment_id": job.payment_id,
+        "refund_id": job.refund_id,
+        "payment_public_id": payment.public_id if payment else None,
+        "order_no": payment.order_no if payment else None,
+        "merchant_order_no": payment.merchant_order_no if payment else None,
+        "url": job.request_url.split("?")[0],
+        "status": job.status,
+        "attempts": job.attempts,
+        "last_http_status": job.last_http_status,
+        "last_error": job.last_error,
+        "next_attempt_at": iso_utc(job.next_attempt_at),
+        "last_attempt_at": iso_utc(job.last_attempt_at),
+        "delivered_at": iso_utc(job.delivered_at),
+        "created_at": iso_utc(job.created_at),
+    }
+
+
+def _json_dict(value: str) -> dict:
+    try:
+        parsed = json.loads(value or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _attempt_view(attempt: NotificationAttempt) -> dict:
+    return {
+        "id": attempt.id,
+        "job_id": attempt.job_id,
+        "event_id": attempt.event_id,
+        "attempt_no": attempt.attempt_no,
+        "started_at": iso_utc(attempt.started_at),
+        "finished_at": iso_utc(attempt.finished_at),
+        "duration_ms": attempt.duration_ms,
+        "request_method": attempt.request_method,
+        "request_url": attempt.request_url,
+        "request_headers": _json_dict(attempt.request_headers),
+        "request_body": attempt.request_body,
+        "response_status": attempt.response_status,
+        "response_headers": _json_dict(attempt.response_headers),
+        "response_body": attempt.response_body,
+        "response_body_truncated": attempt.response_body_truncated,
+        "success": attempt.success,
+        "error_message": attempt.error_message,
+        "created_at": iso_utc(attempt.created_at),
+    }
+
+
+def _app_push_view(log: AppPushLog, db: Session) -> dict:
+    payment = db.get(Payment, log.payment_id) if log.payment_id else None
+    merchant = db.get(Merchant, log.merchant_id) if log.merchant_id else None
+    app = db.get(MerchantApp, log.app_id) if log.app_id else None
+    job = db.get(NotificationJob, log.notification_job_id) if log.notification_job_id else None
+    return {
+        "id": log.id,
+        "created_at": iso_utc(log.created_at),
+        "mid": log.mid,
+        "legacy_type": log.legacy_type,
+        "price_text": log.price_text,
+        "timestamp_text": log.timestamp_text,
+        "outcome": log.outcome,
+        "success": log.success,
+        "response_code": log.response_code,
+        "message": log.message,
+        "request_method": log.request_method,
+        "request_url": log.request_url,
+        "client_ip": log.client_ip,
+        "duration_ms": log.duration_ms,
+        "merchant_id": log.merchant_id,
+        "merchant_name": merchant.name if merchant else "未知商户",
+        "app_id": log.app_id,
+        "app_name": app.name if app else "未知应用",
+        "payment_id": log.payment_id,
+        "payment_public_id": payment.public_id if payment else None,
+        "order_no": payment.order_no if payment else None,
+        "merchant_order_no": payment.merchant_order_no if payment else None,
+        "notification_job_id": log.notification_job_id,
+        "notification_status": job.status if job else None,
+        "notification_attempts": job.attempts if job else 0,
+        "notification_last_http_status": job.last_http_status if job else None,
+        "notification_last_error": job.last_error if job else "",
+        "notification_delivered_at": iso_utc(job.delivered_at) if job else None,
+    }
+
+
+def _channel_view(channel: ChannelAccount) -> dict:
+    return {
+        "id": channel.id,
+        "code": channel.code,
+        "display_name": channel.display_name,
+        "legacy_type": channel.legacy_type,
+        "provider": channel.provider,
+        "test_provider": channel.provider == "test",
+        "enabled": channel.enabled,
+        "fee_bps": channel.fee_bps,
+        "sort_order": channel.sort_order,
+        "updated_at": iso_utc(channel.updated_at),
+    }
+
+
+def _page(items: list, total: int, page: int, page_size: int):
+    return success(page_data(items, total, page, page_size))
+
+
+@router.get("/overview", summary="平台经营概览")
+def overview(
+    days: int = Query(14, ge=1, le=90),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:dashboard:view")),
+):
+    data = build_overview(db, None, days)
+    data["recent_payments"] = [_enrich_payment(db, item) for item in data["recent_payments"]]
+    counts = {
+        status: count
+        for status, count in db.execute(
+            select(Merchant.status, func.count(Merchant.id)).group_by(Merchant.status)
+        ).all()
+    }
+    data["merchants"] = {
+        "total": sum(counts.values()),
+        "pending": counts.get("pending", 0),
+        "active": counts.get("active", 0),
+        "suspended": counts.get("suspended", 0),
+    }
+    data["pending_merchants"] = [
+        serialize_merchant(item)
+        for item in db.scalars(
+            select(Merchant).where(Merchant.status == "pending").order_by(Merchant.id.desc()).limit(5)
+        )
+    ]
+    return success(data)
+
+
+@router.get("/statistics", summary="平台经营统计")
+def statistics(
+    days: int = Query(30, ge=1, le=90),
+    channel: str | None = None,
+    merchant_id: int | None = None,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:statistics:view")),
+):
+    if merchant_id is not None and db.get(Merchant, merchant_id) is None:
+        raise NotFoundError("商户不存在")
+    return success(build_statistics(db, merchant_id, days=days, channel=channel or None))
+
+
+@router.get("/merchants", summary="商户列表")
+def merchants(
+    status: str | None = None,
+    q: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant:list")),
+):
+    stmt = select(Merchant).order_by(Merchant.id.desc())
+    if status:
+        stmt = stmt.where(Merchant.status == status)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Merchant.name.like(term),
+                Merchant.public_id.like(term),
+                Merchant.contact_email.like(term),
+                Merchant.contact_name.like(term),
+            )
+        )
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)))
+    app_counts = {
+        merchant_id: count
+        for merchant_id, count in db.execute(
+            select(MerchantApp.merchant_id, func.count(MerchantApp.id)).group_by(MerchantApp.merchant_id)
+        ).all()
+    }
+    items = []
+    for row in rows:
+        item = serialize_merchant(row)
+        item["apps_count"] = app_counts.get(row.id, 0)
+        items.append(item)
+    return _page(items, total, page, page_size)
+
+
+@router.post("/merchants/{merchant_id}/approve", summary="审核通过商户")
+@operation_log(module="商户管理", action="审核通过商户", perm_code="payment:merchant:review")
+def approve_merchant(
+    request: Request,
+    merchant_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant:review")),
+):
+    merchant = db.get(Merchant, merchant_id)
+    if merchant is None:
+        raise NotFoundError("商户不存在")
+    if merchant.status != "active":
+        merchant.status = "active"
+        merchant.approved_at = now_utc()
+        merchant.review_reason = str(payload.get("reason") or "审核通过")[:500]
+        republish_merchant(db, merchant.id)
+        _audit(
+            db, auth, "merchant.approve", merchant_id=merchant.id,
+            target_type="merchant", target_id=merchant.public_id, detail=merchant.review_reason, request=request,
+        )
+        db.commit()
+    return success(serialize_merchant(merchant), "商户已启用")
+
+
+@router.post("/merchants/{merchant_id}/suspend", summary="暂停商户")
+@operation_log(module="商户管理", action="暂停商户", perm_code="payment:merchant:review")
+def suspend_merchant(
+    request: Request,
+    merchant_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant:review")),
+):
+    merchant = db.get(Merchant, merchant_id)
+    if merchant is None:
+        raise NotFoundError("商户不存在")
+    reason = str(payload.get("reason") or "").strip()
+    if not reason:
+        raise BusinessError("请填写暂停原因")
+    merchant.status = "suspended"
+    merchant.review_reason = reason[:500]
+    republish_merchant(db, merchant.id)
+    _audit(
+        db, auth, "merchant.suspend", merchant_id=merchant.id,
+        target_type="merchant", target_id=merchant.public_id, detail=reason, request=request,
+    )
+    db.commit()
+    return success(serialize_merchant(merchant), "商户已暂停")
+
+
+@router.get("/channels", summary="支付渠道")
+def channels(
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:channel:list")),
+):
+    rows = list(db.scalars(select(ChannelAccount).order_by(ChannelAccount.sort_order, ChannelAccount.id)))
+    return success([_channel_view(item) for item in rows])
+
+
+@router.patch("/channels/{channel_id}", summary="调整支付渠道")
+@operation_log(module="支付渠道", action="调整支付渠道", perm_code="payment:channel:manage")
+def edit_channel(
+    request: Request,
+    channel_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:channel:manage")),
+):
+    channel = db.get(ChannelAccount, channel_id)
+    if channel is None:
+        raise NotFoundError("渠道不存在")
+    if "display_name" in payload:
+        name = str(payload.get("display_name") or "").strip()
+        if not name or len(name) > 60:
+            raise BusinessError("渠道名称不正确")
+        channel.display_name = name
+    if "enabled" in payload:
+        channel.enabled = bool(payload.get("enabled"))
+    republish_all(db)
+    _audit(
+        db, auth, "channel.update", target_type="channel", target_id=channel.code,
+        detail=f"enabled={channel.enabled}", request=request,
+    )
+    db.commit()
+    return success({"channel": _channel_view(channel)}, "渠道已更新")
+
+
+@router.get("/apps", summary="跨商户应用概览（只读）")
+def apps(
+    merchant_id: int | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:app:list")),
+):
+    stmt = select(MerchantApp).order_by(MerchantApp.id.desc())
+    if merchant_id:
+        stmt = stmt.where(MerchantApp.merchant_id == merchant_id)
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)))
+    names = _merchant_names(db)
+    channels = list(db.scalars(select(ChannelAccount).order_by(ChannelAccount.sort_order, ChannelAccount.id)))
+    items = [
+        {
+            "id": row.id,
+            "public_id": row.public_id,
+            "merchant_id": row.merchant_id,
+            "merchant_name": names.get(row.merchant_id, "未知商户"),
+            "name": row.name,
+            "status": row.status,
+            "legacy_mid": row.legacy_mid,
+            "legacy_key_set": bool(row.legacy_key_enc),
+            "v2_key_id": row.v2_key_id,
+            "v2_secret_set": bool(row.v2_secret_enc),
+            "allowed_channels": [c for c in (row.allowed_channels or "").split(",") if c],
+            "available_channels": [
+                {"code": c.code, "display_name": c.display_name, "enabled": c.enabled} for c in channels
+            ],
+            "fee_bps": row.fee_bps,
+            "legacy_timeout_minutes": row.legacy_timeout_minutes,
+            "default_notify_url": row.default_notify_url,
+            "updated_at": iso_utc(row.updated_at),
+        }
+        for row in rows
+    ]
+    return _page(items, total, page, page_size)
+
+
+@router.get("/payments", summary="全平台支付订单")
+def payments(
+    status: str | None = None,
+    q: str | None = None,
+    channel: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    merchant_id: int | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:payment:list")),
+):
+    stmt = select(Payment)
+    if status:
+        stmt = stmt.where(Payment.status == status)
+    if channel:
+        stmt = stmt.where(Payment.channel == channel)
+    if merchant_id:
+        stmt = stmt.where(Payment.merchant_id == merchant_id)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(Payment.order_no.like(term), Payment.public_id.like(term), Payment.merchant_order_no.like(term))
+        )
+    if date_from:
+        try:
+            stmt = stmt.where(Payment.created_at >= local_day_start_utc(date_from))
+        except ValueError as exc:
+            raise BusinessError("开始日期格式不正确") from exc
+    if date_to:
+        try:
+            stmt = stmt.where(Payment.created_at < local_day_start_utc(date_to) + timedelta(days=1))
+        except ValueError as exc:
+            raise BusinessError("结束日期格式不正确") from exc
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(
+        db.scalars(stmt.order_by(Payment.created_at.desc(), Payment.id.desc()).offset((page - 1) * page_size).limit(page_size))
+    )
+    return _page([_enrich_payment(db, row) for row in rows], total, page, page_size)
+
+
+@router.get("/payments/{payment_id}", summary="支付单详情")
+def payment_detail(
+    payment_id: int,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:payment:list")),
+):
+    payment = db.get(Payment, payment_id)
+    if payment is None:
+        raise NotFoundError("支付单不存在")
+    attempts = list(
+        db.scalars(select(PaymentAttempt).where(PaymentAttempt.payment_id == payment.id).order_by(PaymentAttempt.id.desc()))
+    )
+    refunds = list(
+        db.scalars(select(Refund).where(Refund.payment_id == payment.id).order_by(Refund.id.desc()))
+    )
+    jobs = list(
+        db.scalars(select(NotificationJob).where(NotificationJob.payment_id == payment.id).order_by(NotificationJob.id.desc()))
+    )
+    data = _enrich_payment(db, payment)
+    data["attempts"] = [serialize_attempt(item) for item in attempts]
+    data["refunds"] = [_enrich_refund(db, item, payment) for item in refunds]
+    data["notifications"] = [_job_view(item, payment) for item in jobs]
+    remaining = payment.amount - payment.refunded_amount - payment.refund_pending_amount
+    data["can_refund"] = (
+        payment.status == "succeeded"
+        and remaining > 0
+        and (auth.is_superadmin or "payment:refund:create" in auth.permissions)
+    )
+    return success({"payment": data})
+
+
+@router.post("/payments/{payment_id}/refund", summary="平台发起退款")
+@operation_log(module="退款管理", action="平台发起退款", perm_code="payment:refund:create")
+def refund_payment(
+    request: Request,
+    payment_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:refund:create")),
+):
+    payment = db.get(Payment, payment_id)
+    if payment is None:
+        raise NotFoundError("支付单不存在")
+    amount = payload.get("amount")
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+        raise BusinessError("退款金额必须是大于零的整数分")
+    result = gateway_request(
+        "POST",
+        f"/internal/v1/payments/{payment.public_id}/refunds",
+        {"amount": amount, "reason": str(payload.get("reason") or "")[:300]},
+    )
+    _audit(
+        db, auth, "payment.refund", merchant_id=payment.merchant_id,
+        target_type="payment", target_id=payment.public_id, detail=f"amount={amount}", request=request,
+    )
+    db.commit()
+    data = result.get("data") or {}
+    data["payment_id"] = payment.public_id
+    return success({"refund": data}, "退款申请已提交")
+
+
+@router.get("/refunds", summary="全平台退款记录")
+def refunds(
+    status: str | None = None,
+    merchant_id: int | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:refund:list")),
+):
+    stmt = select(Refund)
+    if status:
+        stmt = stmt.where(Refund.status == status)
+    if merchant_id:
+        stmt = stmt.where(Refund.merchant_id == merchant_id)
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(
+        db.scalars(stmt.order_by(Refund.id.desc()).offset((page - 1) * page_size).limit(page_size))
+    )
+    return _page([_enrich_refund(db, row) for row in rows], total, page, page_size)
+
+
+@router.get("/notifications", summary="全平台通知记录")
+def notifications(
+    status: str | None = None,
+    merchant_id: int | None = None,
+    app_id: int | None = None,
+    event_type: str | None = None,
+    mode: str | None = None,
+    keyword: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:notification:list")),
+):
+    stmt = select(NotificationJob)
+    if status:
+        stmt = stmt.where(NotificationJob.status == status)
+    if merchant_id:
+        stmt = stmt.where(NotificationJob.merchant_id == merchant_id)
+    if app_id:
+        stmt = stmt.where(NotificationJob.app_id == app_id)
+    if event_type:
+        stmt = stmt.where(NotificationJob.event_type == event_type.strip())
+    if mode:
+        stmt = stmt.where(NotificationJob.mode == mode.strip())
+    if keyword and keyword.strip():
+        like = f"%{keyword.strip()}%"
+        payment_ids = select(Payment.id).where(
+            or_(
+                Payment.public_id.ilike(like),
+                Payment.order_no.ilike(like),
+                Payment.merchant_order_no.ilike(like),
+            )
+        )
+        stmt = stmt.where(
+            or_(NotificationJob.event_id.ilike(like), NotificationJob.payment_id.in_(payment_ids))
+        )
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(
+        db.scalars(stmt.order_by(NotificationJob.id.desc()).offset((page - 1) * page_size).limit(page_size))
+    )
+    items = [
+        _job_view(
+            row,
+            db.get(Payment, row.payment_id),
+            db.get(Merchant, row.merchant_id),
+            db.get(MerchantApp, row.app_id),
+        )
+        for row in rows
+    ]
+    return _page(items, total, page, page_size)
+
+
+@router.get("/notifications/summary", summary="异步通知状态汇总")
+def notification_summary(
+    merchant_id: int | None = None,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:notification:list")),
+):
+    stmt = select(NotificationJob.status, func.count())
+    if merchant_id:
+        stmt = stmt.where(NotificationJob.merchant_id == merchant_id)
+    stmt = stmt.group_by(NotificationJob.status)
+    counts = {
+        str(status): int(count) for status, count in db.execute(stmt).all()
+    }
+    return success(
+        {
+            "total": sum(counts.values()),
+            "pending": counts.get("pending", 0),
+            "delivering": counts.get("delivering", 0),
+            "retrying": counts.get("retrying", 0),
+            "delivered": counts.get("delivered", 0),
+            "failed": counts.get("failed", 0),
+        }
+    )
+
+
+@router.get("/notifications/{job_id}", summary="通知投递详情与过程数据包")
+def notification_detail(
+    job_id: int,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:notification:list")),
+):
+    job = db.get(NotificationJob, job_id)
+    if job is None:
+        raise NotFoundError("通知任务不存在")
+    payment = db.get(Payment, job.payment_id)
+    merchant = db.get(Merchant, job.merchant_id)
+    app = db.get(MerchantApp, job.app_id)
+    attempts = list(
+        db.scalars(
+            select(NotificationAttempt)
+            .where(NotificationAttempt.job_id == job.id)
+            .order_by(NotificationAttempt.id.asc())
+        )
+    )
+    data = _job_view(job, payment, merchant, app)
+    data["payment"] = (
+        {
+            "id": payment.id,
+            "public_id": payment.public_id,
+            "order_no": payment.order_no,
+            "merchant_order_no": payment.merchant_order_no,
+            "api_mode": payment.api_mode,
+            "amount": payment.amount,
+            "currency": payment.currency,
+            "status": payment.status,
+            "notify_acknowledged": payment.notify_acknowledged,
+            "notify_url": redact_notification_url(payment.notify_url),
+        }
+        if payment
+        else None
+    )
+    data["merchant"] = {"id": merchant.id, "name": merchant.name} if merchant else None
+    data["app"] = {"id": app.id, "name": app.name} if app else None
+    data["current_request"] = {
+        "method": "GET" if job.mode == "legacy" else "POST",
+        "url": redact_notification_url(job.request_url),
+        "request_body": job.request_body,
+    }
+    data["attempt_count"] = job.attempts
+    data["attempts"] = [_attempt_view(item) for item in attempts]
+    return success(data)
+
+
+@router.post("/notifications/{job_id}/resend", summary="重发通知")
+@operation_log(module="通知管理", action="重发通知", perm_code="payment:notification:resend")
+def resend(
+    request: Request,
+    job_id: int,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:notification:resend")),
+):
+    job = db.get(NotificationJob, job_id)
+    if job is None:
+        raise NotFoundError("通知任务不存在")
+    gateway_request("POST", f"/internal/v1/notifications/{job.id}/resend")
+    _audit(
+        db, auth, "notification.resend", merchant_id=job.merchant_id,
+        target_type="notification", target_id=str(job.id), request=request,
+    )
+    db.commit()
+    return success(None, "已重新排入通知队列")
+
+
+@router.get("/app-push", summary="移动 App 收款通知 appPush 监控")
+def app_push_events(
+    outcome: str | None = None,
+    merchant_id: int | None = None,
+    app_id: int | None = None,
+    keyword: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:app_push:list")),
+):
+    stmt = select(AppPushLog)
+    if outcome:
+        stmt = stmt.where(AppPushLog.outcome == outcome.strip())
+    if merchant_id:
+        stmt = stmt.where(AppPushLog.merchant_id == merchant_id)
+    if app_id:
+        stmt = stmt.where(AppPushLog.app_id == app_id)
+    if keyword and keyword.strip():
+        like = f"%{keyword.strip()}%"
+        payment_ids = select(Payment.id).where(
+            or_(
+                Payment.public_id.ilike(like),
+                Payment.order_no.ilike(like),
+                Payment.merchant_order_no.ilike(like),
+            )
+        )
+        stmt = stmt.where(
+            or_(
+                AppPushLog.mid.ilike(like),
+                AppPushLog.client_ip.ilike(like),
+                AppPushLog.payment_id.in_(payment_ids),
+            )
+        )
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(
+        db.scalars(
+            stmt.order_by(AppPushLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        )
+    )
+    return _page([_app_push_view(row, db) for row in rows], total, page, page_size)
+
+
+@router.get("/app-push/summary", summary="appPush 接收结果汇总")
+def app_push_summary(
+    merchant_id: int | None = None,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:app_push:list")),
+):
+    stmt = select(AppPushLog.outcome, func.count())
+    if merchant_id:
+        stmt = stmt.where(AppPushLog.merchant_id == merchant_id)
+    stmt = stmt.group_by(AppPushLog.outcome)
+    counts = {str(outcome): int(count) for outcome, count in db.execute(stmt).all()}
+    last_at = db.scalar(select(func.max(AppPushLog.created_at)))
+    return success(
+        {
+            "total": sum(counts.values()),
+            "accepted": counts.get("accepted", 0),
+            "signature_invalid": counts.get("signature_invalid", 0),
+            "timestamp_invalid": counts.get("timestamp_invalid", 0),
+            "no_order": counts.get("no_order", 0),
+            "invalid_params": counts.get("invalid_params", 0),
+            "merchant_not_found": counts.get("merchant_not_found", 0),
+            "invalid_request": counts.get("invalid_request", 0),
+            "payment_conflict": counts.get("payment_conflict", 0),
+            "error": counts.get("error", 0),
+            "last_received_at": iso_utc(last_at),
+        }
+    )
+
+
+@router.get("/app-push/protocol", summary="AppPush 协议文档（仅平台管理员）")
+def app_push_protocol(
+    auth: AuthContext = Depends(require_perm("payment:app_push:docs")),
+):
+    path = Path(__file__).resolve().parents[2] / "docs" / "app-push-protocol.md"
+    if not path.is_file():
+        raise NotFoundError("AppPush 协议文档不存在")
+    return success(
+        {
+            "title": "微码支付移动端 AppPush 监控协议",
+            "format": "markdown",
+            "markdown": path.read_text(encoding="utf-8"),
+            "admin_only": True,
+        }
+    )
+
+
+@router.get("/app-push/{log_id}", summary="appPush 请求数据包与处理详情")
+def app_push_detail(
+    log_id: int,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:app_push:list")),
+):
+    log = db.get(AppPushLog, log_id)
+    if log is None:
+        raise NotFoundError("appPush 记录不存在")
+    data = _app_push_view(log, db)
+    data["request"] = {
+        "method": log.request_method,
+        "url": log.request_url,
+        "client_ip": log.client_ip,
+        "headers": _json_dict(log.request_headers),
+        "params": _json_dict(log.request_params),
+        "body": log.request_body,
+    }
+    data["response"] = {
+        "http_status": 200,
+        "body": _json_dict(log.response_body),
+        "duration_ms": log.duration_ms,
+    }
+    payment = db.get(Payment, log.payment_id) if log.payment_id else None
+    data["payment"] = (
+        {
+            "id": payment.id,
+            "public_id": payment.public_id,
+            "order_no": payment.order_no,
+            "merchant_order_no": payment.merchant_order_no,
+            "amount": payment.amount,
+            "currency": payment.currency,
+            "status": payment.status,
+            "legacy_type": payment.legacy_type,
+            "api_mode": payment.api_mode,
+            "notify_url": redact_notification_url(payment.notify_url),
+            "notify_acknowledged": payment.notify_acknowledged,
+            "paid_at": iso_utc(payment.paid_at),
+        }
+        if payment
+        else None
+    )
+    job = db.get(NotificationJob, log.notification_job_id) if log.notification_job_id else None
+    data["notification"] = (
+        _job_view(
+            job,
+            payment,
+            db.get(Merchant, job.merchant_id),
+            db.get(MerchantApp, job.app_id),
+        )
+        if job
+        else None
+    )
+    data["notification_attempts"] = (
+        [
+            _attempt_view(item)
+            for item in db.scalars(
+                select(NotificationAttempt)
+                .where(NotificationAttempt.job_id == job.id)
+                .order_by(NotificationAttempt.id.asc())
+            )
+        ]
+        if job
+        else []
+    )
+    return success(data)
+
+
+def _qr_names(db: Session) -> dict[int, str]:
+    return {row.id: row.name for row in db.scalars(select(Merchant))}
+
+
+@router.get("/qrcodes", summary="二维码资产")
+def qrcodes(
+    q: str | None = None,
+    channel: str | None = None,
+    status: str | None = None,
+    merchant_id: int | None = None,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:qrcode:list")),
+):
+    stmt = select(QrCode).order_by(QrCode.id.desc())
+    if channel:
+        stmt = stmt.where(QrCode.channel == channel)
+    if status:
+        stmt = stmt.where(QrCode.status == status)
+    if merchant_id:
+        stmt = stmt.where(QrCode.merchant_id == merchant_id)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(or_(QrCode.name.like(term), QrCode.content.like(term), QrCode.remark.like(term)))
+    rows = list(db.scalars(stmt))
+    names = _qr_names(db)
+    return success([serialize_qrcode(row, names.get(row.merchant_id, "")) for row in rows])
+
+
+def _read_upload(file: UploadFile) -> bytes:
+    data = file.file.read(2 * 1024 * 1024 + 1)
+    if len(data) > 2 * 1024 * 1024:
+        raise BusinessError("二维码图片不能超过 2MB")
+    return data
+
+
+@router.post("/qrcodes", summary="新增商户二维码")
+@operation_log(module="二维码管理", action="新增二维码", perm_code="payment:qrcode:manage")
+def new_qrcode(
+    request: Request,
+    file: UploadFile = File(...),
+    name: str = Form(...),
+    channel: str = Form("wechat_qr"),
+    amount_mode: str = Form("any"),
+    fixed_amount_yuan: str = Form(""),
+    content: str = Form(""),
+    remark: str = Form(""),
+    merchant_id: int = Form(...),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:qrcode:manage")),
+):
+    fixed_amount = money_from_decimal(fixed_amount_yuan) if amount_mode == "fixed" else None
+    qr, recognition = create_qrcode(
+        db,
+        merchant_id=merchant_id,
+        name=name,
+        channel=channel,
+        amount_mode=amount_mode,
+        fixed_amount=fixed_amount,
+        content=content,
+        remark=remark,
+        image_bytes=_read_upload(file),
+        content_type=file.content_type or "",
+        created_by_user_id=auth.user.id,
+    )
+    _audit(
+        db, auth, "qrcode.create", merchant_id=qr.merchant_id,
+        target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
+    )
+    db.commit()
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, "")), "recognition": recognition}, "二维码已保存并识别")
+
+
+@router.patch("/qrcodes/{qr_id}", summary="编辑二维码")
+@operation_log(module="二维码管理", action="编辑二维码", perm_code="payment:qrcode:manage")
+def edit_qrcode(
+    request: Request,
+    qr_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:qrcode:manage")),
+):
+    qr = db.get(QrCode, qr_id)
+    if qr is None:
+        raise NotFoundError("二维码不存在")
+    fixed_amount = payload.get("fixed_amount")
+    if fixed_amount is not None and (isinstance(fixed_amount, bool) or not isinstance(fixed_amount, int) or fixed_amount <= 0):
+        raise BusinessError("固定金额必须使用大于零的整数分")
+    update_qrcode(db, qr, payload, fixed_amount=fixed_amount)
+    _audit(
+        db, auth, "qrcode.update", merchant_id=qr.merchant_id,
+        target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
+    )
+    db.commit()
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, ""))}, "二维码已更新")
+
+
+@router.post("/qrcodes/{qr_id}/recognize", summary="重新识别二维码")
+@operation_log(module="二维码管理", action="重新识别二维码", perm_code="payment:qrcode:manage")
+def recognize(
+    request: Request,
+    qr_id: int,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:qrcode:manage")),
+):
+    qr = db.get(QrCode, qr_id)
+    if qr is None:
+        raise NotFoundError("二维码不存在")
+    recognition = recognize_qrcode(db, qr)
+    _audit(
+        db, auth, "qrcode.recognize", merchant_id=qr.merchant_id,
+        target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
+    )
+    db.commit()
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, "")), "recognition": recognition})
+
+
+@router.post("/qrcodes/{qr_id}/image", summary="替换二维码图片")
+@operation_log(module="二维码管理", action="替换二维码图片", perm_code="payment:qrcode:manage")
+def replace_image(
+    request: Request,
+    qr_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:qrcode:manage")),
+):
+    qr = db.get(QrCode, qr_id)
+    if qr is None:
+        raise NotFoundError("二维码不存在")
+    recognition = replace_qrcode_image(db, qr, _read_upload(file), file.content_type or "")
+    _audit(
+        db, auth, "qrcode.replace_image", merchant_id=qr.merchant_id,
+        target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
+    )
+    db.commit()
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, "")), "recognition": recognition})
+
+
+@router.get("/qrcodes/{qr_id}/image", summary="读取二维码图片")
+def qrcode_image(
+    qr_id: int,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:qrcode:list")),
+):
+    qr = db.get(QrCode, qr_id)
+    if qr is None:
+        raise NotFoundError("二维码不存在")
+    return Response(content=qr.image_data, media_type=qr.image_mime, headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.delete("/qrcodes/{qr_id}", summary="删除二维码")
+@operation_log(module="二维码管理", action="删除二维码", perm_code="payment:qrcode:manage")
+def delete_qrcode(
+    request: Request,
+    qr_id: int,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:qrcode:manage")),
+):
+    qr = db.get(QrCode, qr_id)
+    if qr is None:
+        raise NotFoundError("二维码不存在")
+    merchant_id, public_id, name = qr.merchant_id, qr.public_id, qr.name
+    db.delete(qr)
+    _audit(
+        db, auth, "qrcode.delete", merchant_id=merchant_id,
+        target_type="qrcode", target_id=public_id, detail=name, request=request,
+    )
+    db.commit()
+    return success(None, "二维码已删除")
+
+
+@router.get("/audit", summary="业务操作审计")
+def audit(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(100, ge=1, le=200),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:audit:list")),
+):
+    total = int(db.scalar(select(func.count()).select_from(AuditLog)) or 0)
+    rows = list(
+        db.scalars(
+            select(AuditLog).order_by(AuditLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        )
+    )
+    names = _merchant_names(db)
+    items = [
+        {
+            "id": row.id,
+            "actor_user_id": row.actor_user_id,
+            "actor_type": row.actor_type,
+            "merchant_id": row.merchant_id,
+            "merchant_name": names.get(row.merchant_id, ""),
+            "action": row.action,
+            "target_type": row.target_type,
+            "target_id": row.target_id,
+            "detail": row.detail,
+            "ip_address": row.ip_address,
+            "created_at": iso_utc(row.created_at),
+        }
+        for row in rows
+    ]
+    return _page(items, total, page, page_size)
