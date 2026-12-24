@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Connection, Document, Guide, Monitor, Wallet } from '@element-plus/icons-vue'
+import { Connection, Document, Download, Guide, Monitor, Wallet } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import BrandMark from './BrandMark.vue'
 
@@ -16,7 +16,8 @@ const sections = [
   { label: '接入流程', anchor: '#flow', icon: Connection, tone: 'teal' },
   { label: '费用与结算', anchor: '#pricing', icon: Wallet, tone: 'warm' },
 ]
-const docsActive = computed(() => route.path.startsWith('/docs') || route.path.startsWith('/downloads'))
+const docsActive = computed(() => route.path.startsWith('/docs'))
+const downloadsActive = computed(() => route.path.startsWith('/downloads'))
 
 function closeMobile() {
   mobileOpen.value = false
@@ -35,6 +36,10 @@ function closeMobile() {
         <router-link to="/docs/api" :class="{ active: docsActive }">
           <span class="nav-icon deep" aria-hidden="true"><Document /></span>
           <span>接口文档</span>
+        </router-link>
+        <router-link to="/downloads" :class="{ active: downloadsActive }">
+          <span class="nav-icon download" aria-hidden="true"><Download /></span>
+          <span>下载中心</span>
         </router-link>
       </nav>
       <div class="nav-actions">
@@ -55,6 +60,10 @@ function closeMobile() {
         <span class="nav-icon deep" aria-hidden="true"><Document /></span>
         <span>接口文档</span>
       </router-link>
+      <router-link to="/downloads" :class="{ active: downloadsActive }" @click="closeMobile">
+        <span class="nav-icon download" aria-hidden="true"><Download /></span>
+        <span>下载中心</span>
+      </router-link>
       <router-link v-if="!auth.me" to="/login" @click="closeMobile">登录</router-link>
       <router-link v-else to="/console" @click="closeMobile" class="mobile-console-link"><Monitor class="mobile-console-icon" aria-hidden="true" />进入控制台</router-link>
     </nav>
@@ -73,6 +82,7 @@ function closeMobile() {
 .nav-icon.teal { background:#e4efec; color:#2f6a61; border-color:rgba(47,106,97,.07); }
 .nav-icon.warm { background:#f3e7d9; color:#9b653f; border-color:rgba(155,101,63,.07); }
 .nav-icon.deep { background:#e7ebe4; color:#3e5546; border-color:rgba(62,85,70,.07); }
+.nav-icon.download { background:#ece4d6; color:#7a5a3e; border-color:rgba(122,90,62,.08); }
 .desktop-nav a:hover .nav-icon { background:var(--green-800); color:#fff; border-color:var(--green-800); transform:translateY(-1px); }
 .desktop-nav a.active { color:var(--green-800); font-weight:650; }
 .desktop-nav a.active .nav-icon { background:var(--green-800); color:#fff; border-color:var(--green-800); }

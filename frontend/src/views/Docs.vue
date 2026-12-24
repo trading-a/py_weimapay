@@ -173,24 +173,12 @@ onBeforeUnmount(() => {
   <div class="docs-page">
     <SiteHeader />
 
-    <div class="docs-shell">
-      <aside class="docs-side">
-        <span class="eyebrow">Integration guide</span>
-        <p class="side-desc">面向开发者的接入说明，按示例完成接入。</p>
-        <nav class="side-nav" aria-label="接口文档导航">
-          <router-link to="/docs/api" class="side-link active">
-            <span class="side-link-no">01</span>
-            <strong>接口文档</strong>
-            <span class="side-link-arrow" aria-hidden="true">↗</span>
-          </router-link>
-          <router-link to="/downloads" class="side-link">
-            <span class="side-link-no">02</span>
-            <strong>工具下载</strong>
-            <span class="side-link-arrow" aria-hidden="true">↗</span>
-          </router-link>
-        </nav>
+    <div class="docs-shell" :class="{ 'no-toc': !(toc.length && !loading && !error) }">
+      <aside class="doc-toc" v-if="toc.length && !loading && !error">
+        <span class="toc-title">本页目录</span>
+        <button v-for="item in toc" :key="item.id" :class="['toc-item', `level-${item.level}`, { active: activeHeading === item.id }]" @click="scrollToHeading(item.id)">{{ item.title }}</button>
+        <div class="toc-tip"><span></span>文档更新后刷新页面即可看到最新内容</div>
       </aside>
-
       <main class="doc-main">
         <div v-if="current" class="doc-crumb">
           <div><span>接口文档</span><b>/</b><span>{{ current.title }}</span></div>
@@ -211,43 +199,17 @@ onBeforeUnmount(() => {
           </div>
         </template>
       </main>
-
-      <aside class="doc-toc" v-if="toc.length && !loading && !error">
-        <span class="toc-title">本页目录</span>
-        <button v-for="item in toc" :key="item.id" :class="['toc-item', `level-${item.level}`, { active: activeHeading === item.id }]" @click="scrollToHeading(item.id)">{{ item.title }}</button>
-        <div class="toc-tip"><span></span>文档更新后刷新页面即可看到最新内容</div>
-      </aside>
     </div>
   </div>
 </template>
 
 <style scoped>
 .docs-page { min-height:100vh; background:#f4f2ea; color:#243a2d; }
-.docs-shell { width:min(1180px,calc(100% - 48px)); margin:0 auto; display:grid; grid-template-columns:242px minmax(0,1fr) 195px; gap:34px; align-items:start; padding:39px 0 70px; }
-.docs-side { position:sticky; top:24px; }
-.side-desc { color:#7b877e; font-size:11px; line-height:1.9; margin:10px 0 20px; }
-.side-nav { display:flex; flex-direction:column; gap:7px; }
-.side-link { display:flex; align-items:center; gap:10px; padding:13px 14px; border:1px solid #e5e2d6; border-radius:11px; background:#faf8f1; color:#52655a; transition:.16s; }
-.side-link:hover { border-color:#c8d1c4; color:var(--green-800); background:#fffdf7; }
-.side-link.active { background:#143c31; border-color:#143c31; color:#f4f0e3; box-shadow:0 11px 25px rgba(20,60,49,.13); }
-.side-link-no { font-family:Consolas,monospace; color:#a3a595; font-size:9px; letter-spacing:.04em; flex:0 0 auto; }
-.side-link.active .side-link-no { color:#95b5a2; }
-.side-link strong { flex:1; font-family:var(--serif); font-size:17px; font-weight:600; line-height:1.35; }
-.side-link-arrow { color:#b7835c; font-size:14px; flex:0 0 auto; }
-.doc-library { display:flex; flex-direction:column; gap:8px; }
-.doc-pick { display:block; width:100%; text-align:left; border:1px solid transparent; border-radius:12px; padding:13px 13px 14px; background:transparent; cursor:pointer; color:#627168; transition:.16s; }
-.doc-pick:hover { background:#faf8f1; border-color:#e5e2d6; }
-.doc-pick.active { background:#143c31; border-color:#143c31; color:#f4f0e3; box-shadow:0 11px 25px rgba(20,60,49,.13); }
-.doc-pick-no { display:block; font-family:Consolas,monospace; color:#9a9f90; font-size:9px; letter-spacing:.04em; margin-bottom:7px; }
-.doc-pick.active .doc-pick-no { color:#95b5a2; }
-.doc-pick strong { display:block; font-family:var(--serif); font-size:17px; font-weight:600; line-height:1.4; }
-.doc-pick small { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:10px; line-height:1.7; color:#89968d; margin-top:5px; }
-.doc-pick.active small { color:#a9bfb0; }
-.side-loading { font-size:11px; color:#89968d; padding:12px; }
-.single-source { display:flex; gap:10px; border-top:1px solid #dedcd0; padding-top:18px; margin-top:22px; align-items:flex-start; }
-.source-glyph { width:29px; height:32px; display:grid; place-items:center; background:#ece2d1; border-radius:4px 4px 7px 7px; color:#956e4d; font-family:Georgia,serif; font-size:15px; flex:0 0 auto; }
-.single-source b { display:block; font-size:10px; color:#455a4d; font-weight:650; margin-bottom:4px; }.single-source small { display:block; color:#8b978e; font-size:9px; line-height:1.65; }
-.doc-main { min-width:0; }
+.docs-shell { width:min(1180px,calc(100% - 48px)); margin:0 auto; display:grid; grid-template-columns:210px minmax(0,1fr); gap:34px; align-items:start; padding:39px 0 70px; }
+.docs-shell.no-toc { grid-template-columns:minmax(0,1fr); }
+.doc-toc { grid-column:1; grid-row:1; }
+.doc-main { grid-column:2; grid-row:1; min-width:0; }
+.docs-shell.no-toc .doc-main { grid-column:1; }
 .doc-crumb { display:flex; justify-content:space-between; align-items:center; margin-bottom:17px; color:#8e998f; font-size:10px; }.doc-crumb div { display:flex; align-items:center; gap:9px; }.doc-crumb b{color:#c1c5ba;font-weight:400}
 .md-download { display:inline-flex; gap:7px; align-items:center; color:#476659; font-size:10px; border:1px solid #d9dacd; border-radius:7px; padding:6px 9px; background:#f9f8f2; }.md-download:hover { color:#1d684f; border-color:#b5c8b7; }
 .doc-heading { background:#fffdf7; border:1px solid #e7e3d5; border-bottom:0; border-radius:20px 20px 0 0; padding:32px 48px 28px; }
@@ -284,11 +246,9 @@ onBeforeUnmount(() => {
 .doc-state.error-state strong { color:#4a4236; font-family:var(--serif); font-size:21px; font-weight:600; }.doc-state.error-state p { margin:0; font-size:11px; }
 .spinner { width:22px; height:22px; border:2px solid #dbe1d5; border-top-color:#27745a; border-radius:50%; animation:spin .8s linear infinite; }
 @keyframes spin { to { transform:rotate(360deg); } }
-@media(max-width:1120px){.docs-shell{grid-template-columns:220px minmax(0,1fr);}.doc-toc{display:none}.doc-heading{padding-left:34px;padding-right:34px}.doc-content{padding-left:34px;padding-right:34px}}
+@media(max-width:1120px){.docs-shell{grid-template-columns:minmax(0,1fr)}.doc-toc{display:none}.doc-main{grid-column:1}.doc-heading{padding-left:34px;padding-right:34px}.doc-content{padding-left:34px;padding-right:34px}}
 @media(max-width:800px){
-  .docs-shell{display:block;width:calc(100% - 30px);padding-top:24px}.docs-side{position:static;margin-bottom:24px}
-  .side-desc{margin-bottom:14px}.side-nav{flex-direction:row}.side-link{flex:1;padding:11px 13px}.side-link strong{font-size:15px}
-  .doc-library{flex-direction:row;overflow-x:auto;padding-bottom:5px}.doc-pick{flex:0 0 218px}.doc-pick small{display:none}.single-source{display:none}
+  .docs-shell{display:block;width:calc(100% - 30px);padding-top:24px}
   .doc-heading{padding:24px 22px 21px}.doc-heading h1{font-size:30px}.doc-content{padding:7px 22px 31px}.doc-content :deep(h2){font-size:22px;margin-top:32px}.doc-content :deep(pre){padding:16px 15px;font-size:11px}
 }
 </style>

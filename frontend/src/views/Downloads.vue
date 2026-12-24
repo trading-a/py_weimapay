@@ -154,7 +154,7 @@ onMounted(async () => {
 .dl-hero::after { content:""; position:absolute; width:420px; height:420px; right:-150px; top:-220px; border:1px solid rgba(255,255,255,.09); border-radius:50%; box-shadow:0 0 0 55px rgba(255,255,255,.018),0 0 0 110px rgba(255,255,255,.018); }
 .dl-hero-inner { position:relative; z-index:1; width:min(1180px,calc(100% - 48px)); margin:auto; padding:75px 0 70px; }
 .dl-hero .eyebrow { color:#aac4b2; }
-.dl-hero h1 { font-family:var(--serif); font-weight:600; font-size:clamp(48px,6vw,76px); letter-spacing:-.045em; line-height:1.15; margin:17px 0 18px; }
+.dl-hero h1 { font-family:var(--serif); font-weight:600; font-size:clamp(38px,4.2vw,56px); letter-spacing:-.04em; line-height:1.2; margin:17px 0 18px; }
 .dl-hero p { max-width:620px; color:#b7c9bd; font-size:15px; line-height:1.9; margin:0; }
 .dl-hero p a { color:#f0c69f; text-decoration:underline; text-underline-offset:3px; }
 .dl-hero-notes { display:flex; gap:25px; flex-wrap:wrap; margin-top:31px; color:#d8e4d9; font-size:11px; }
@@ -214,5 +214,5 @@ onMounted(async () => {
 .dl-footer { border-top:1px solid var(--line); background:#ebe8de; }
 .dl-footer-inner { width:min(1180px,calc(100% - 48px)); margin:auto; padding:24px 0; display:flex; justify-content:space-between; gap:20px; color:#8c948c; font-size:10px; }
 @media(max-width:960px){ .dl-section-head{flex-direction:column;align-items:flex-start;gap:14px}.dl-grid{grid-template-columns:1fr}.dl-desc{min-height:0}.dl-guide-inner{grid-template-columns:1fr;gap:32px}.dl-note-inner{align-items:flex-start;flex-direction:column} }
-@media(max-width:700px){ .dl-hero-inner,.dl-section,.dl-guide-inner,.dl-note,.dl-footer-inner{width:calc(100% - 30px)}.dl-hero-inner{padding:55px 0 52px}.dl-hero h1{font-size:50px}.dl-section{padding:50px 0 55px}.dl-section-head h2,.dl-guide h2{font-size:29px}.dl-guide{padding:48px 0}.dl-footer-inner{flex-direction:column;gap:6px} }
+@media(max-width:700px){ .dl-hero-inner,.dl-section,.dl-guide-inner,.dl-note,.dl-footer-inner{width:calc(100% - 30px)}.dl-hero-inner{padding:55px 0 52px}.dl-hero h1{font-size:34px}.dl-section{padding:50px 0 55px}.dl-section-head h2,.dl-guide h2{font-size:29px}.dl-guide{padding:48px 0}.dl-footer-inner{flex-direction:column;gap:6px} }
 </style>
