@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown, Bell, Cellphone, DataAnalysis, Fold, Grid,
-  RefreshLeft, Setting, Shop, SwitchButton, Tickets, User, Picture, TrendCharts, Reading, OfficeBuilding,
+  RefreshLeft, Setting, Shop, SwitchButton, Tickets, User, Picture, TrendCharts, Reading, OfficeBuilding, Download,
 } from '@element-plus/icons-vue'
 import BrandMark from '../components/BrandMark.vue'
 import { useAuthStore } from '../stores/auth'
@@ -137,6 +137,9 @@ onMounted(async () => {
           <a href="/docs/api-v1" target="_blank" rel="noopener" class="nav-item">
             <Reading class="nav-icon" /><span>V1 接口文档</span><span class="nav-ext">↗</span>
           </a>
+          <a href="/downloads" target="_blank" rel="noopener" class="nav-item">
+            <Download class="nav-icon" /><span>下载中心</span><span class="nav-ext">↗</span>
+          </a>
         </div>
         <router-link v-if="!hasMerchant && !auth.me?.platform_admin_entry" to="/console" class="nav-item"><Shop class="nav-icon" /><span>创建商户</span></router-link>
       </nav>
@@ -161,6 +164,7 @@ onMounted(async () => {
         <div class="top-left"><button class="icon-btn mobile-menu" @click="sidebarOpen = true"><Fold /></button><div><span class="top-eyebrow">{{ auth.me?.platform_admin_entry && !hasMerchant ? 'PLATFORM ADMIN' : 'MERCHANT WORKSPACE' }}</span><h2>{{ pageTitle }}</h2></div></div>
         <div class="top-right">
           <a href="/docs" target="_blank" rel="noopener" class="top-link">接口文档</a>
+          <a href="/downloads" target="_blank" rel="noopener" class="top-link">下载中心</a>
           <router-link to="/" class="top-link">官网</router-link>
           <span class="top-divider"></span>
           <span class="top-date">{{ new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }) }}</span>

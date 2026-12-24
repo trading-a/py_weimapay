@@ -254,3 +254,102 @@ def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway
         denied = patron.get("/api/console/app-push")
         assert denied.status_code == 403
         assert patron.get("/api/console/app-push/summary").status_code == 403
+
+
+def test_original_apk_millisecond_get_push_confirms_payment(gateway, data):
+    created = legacy_create(gateway, data, "ORIGINAL-APK-1", price="1.00")
+    assert created.json()["code"] == 1, created.text
+    timestamp = str(int(time.time() * 1000))
+    sign = hashlib.md5(
+        ("1" + "1.0" + timestamp + data["legacy_key"]).encode("utf-8")
+    ).hexdigest()
+
+    response = gateway.get(
+        "/appPush",
+        params={
+            "t": timestamp,
+            "type": "1",
+            "price": "1.0",
+            "sign": sign,
+            "id": data["legacy_mid"],
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["code"] == 1
+    with SessionLocal() as db:
+        payment = db.scalar(
+            select(Payment).where(Payment.merchant_order_no == "ORIGINAL-APK-1")
+        )
+        assert payment is not None and payment.status == "succeeded"
+
+
+def test_millisecond_timestamp_outside_window_is_rejected(gateway, data):
+    created = legacy_create(gateway, data, "ORIGINAL-APK-STALE", price="1.00")
+    assert created.json()["code"] == 1, created.text
+    stale = str(int((time.time() - 3600) * 1000))
+    sign = hashlib.md5(
+        ("1" + "1.0" + stale + data["legacy_key"]).encode("utf-8")
+    ).hexdigest()
+    response = gateway.get(
+        "/appPush",
+        params={
+            "t": stale,
+            "type": "1",
+            "price": "1.0",
+            "sign": sign,
+            "id": data["legacy_mid"],
+        },
+    )
+    assert response.json()["code"] == -1
+    assert response.json()["msg"] == "时间戳超出允许范围"
+    with SessionLocal() as db:
+        payment = db.scalar(
+            select(Payment).where(Payment.merchant_order_no == "ORIGINAL-APK-STALE")
+        )
+        assert payment is not None and payment.status == "pending"
+        log = db.scalar(select(AppPushLog).order_by(AppPushLog.id.desc()))
+        assert log.timestamp_text == stale
+        assert log.outcome == "timestamp_invalid"
+
+
+def test_original_apk_heartbeat_accepts_seconds_and_milliseconds(gateway, data):
+    for raw in (str(int(time.time())), str(int(time.time() * 1000))):
+        sign = hashlib.md5((raw + data["legacy_key"]).encode("utf-8")).hexdigest()
+        response = gateway.get(
+            "/appHeart", params={"t": raw, "sign": sign, "id": data["legacy_mid"]}
+        )
+        assert response.status_code == 200
+        assert response.json() == "监控心跳正常！"
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(Payment.id))) == 0
+        assert db.scalar(select(func.count(NotificationJob.id))) == 0
+
+
+def test_heartbeat_errors_are_legacy_strings_and_do_not_confirm(gateway, data):
+    current = str(int(time.time() * 1000))
+    valid_sign = hashlib.md5((current + data["legacy_key"]).encode("utf-8")).hexdigest()
+    bad = gateway.get(
+        "/appHeart", params={"t": current, "sign": "0" * 32, "id": data["legacy_mid"]}
+    )
+    assert bad.status_code == 200
+    assert bad.json() == "签名校验不通过"
+    unknown = gateway.get(
+        "/appHeart", params={"t": current, "sign": valid_sign, "id": "no-such-mid"}
+    )
+    assert unknown.status_code == 200
+    assert unknown.json() == "无商户号！"
+    stale = str(int((time.time() - 3600) * 1000))
+    stale_sign = hashlib.md5((stale + data["legacy_key"]).encode("utf-8")).hexdigest()
+    expired = gateway.get(
+        "/appHeart", params={"t": stale, "sign": stale_sign, "id": data["legacy_mid"]}
+    )
+    assert expired.json() == "时间戳超出允许范围"
+    invalid_raw = "not-a-timestamp"
+    invalid_sign = hashlib.md5(
+        (invalid_raw + data["legacy_key"]).encode("utf-8")
+    ).hexdigest()
+    invalid = gateway.get(
+        "/appHeart",
+        params={"t": invalid_raw, "sign": invalid_sign, "id": data["legacy_mid"]},
+    )
+    assert invalid.json() == "时间戳无效"

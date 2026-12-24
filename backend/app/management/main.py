@@ -17,6 +17,7 @@ from app.core.errors import AppError
 from app.core.frontend_host import mount_spa_frontend
 from app.management.console import router as console_router
 from app.management.docs import router as docs_router
+from app.management.downloads import router as downloads_router
 from app.management.public import router as public_router
 from app.management.qrcodes import router as qrcodes_router
 
@@ -46,6 +47,7 @@ def create_app(frontend_dist: str | Path | None = None) -> FastAPI:
     )
     app.include_router(public_router)
     app.include_router(docs_router)
+    app.include_router(downloads_router)
     app.include_router(console_router)
     app.include_router(qrcodes_router)
 

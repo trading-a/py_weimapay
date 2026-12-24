@@ -14,6 +14,10 @@ const saving = ref(false)
 const editingId = ref<number | null>(null)
 const secretsOpen = ref(false)
 const secrets = ref<any>({})
+const monitorOpen = ref(false)
+const monitorLoading = ref(false)
+const monitorError = ref('')
+const monitor = ref<any>(null)
 const canManage = computed(() => auth.can('merchant:apps:manage'))
 const defaults = () => ({
   name: '', legacy_mid: '', legacy_key: '', default_notify_url: '', default_return_url: '',
@@ -79,6 +83,27 @@ async function rotateSecret(app: any) {
 async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); ElMessage.success('已复制') } catch { ElMessage.warning('浏览器未允许自动复制，请手动选择') }
 }
+async function openMonitorConfig(app: any) {
+  if (!app.legacy_key_set) {
+    ElMessage.warning('请先为应用配置旧版通信密钥')
+    return
+  }
+  monitorOpen.value = true
+  monitorLoading.value = true
+  monitorError.value = ''
+  monitor.value = null
+  try {
+    monitor.value = await http.get(`/console/apps/${app.id}/monitor-config`)
+  } catch (e) {
+    monitorError.value = (e as Error).message
+  } finally {
+    monitorLoading.value = false
+  }
+}
+function clearMonitorConfig() {
+  monitor.value = null
+  monitorError.value = ''
+}
 function channelsOf(app: any): string {
   const codes = app.allowed_channels?.length ? app.allowed_channels : app.available_channels.filter((c: any) => c.enabled).map((c: any) => c.code)
   return codes.map(channelName).join(' / ') || '未配置'
@@ -96,7 +121,7 @@ onMounted(load)
         <button v-if="canManage" class="btn btn-primary btn-sm" @click="openCreate">＋ 新增应用</button>
       </div>
     </div>
-    <div class="callout info" style="margin-bottom:16px"><span>i</span><div><strong>接入文档：</strong>这里的接入号、密钥和回调域名如何填写，以及可直接运行的接入示例，都在 <a href="/docs/legacy-api" target="_blank" rel="noopener">旧版接口文档</a> 和 <a href="/docs/api-v1" target="_blank" rel="noopener">V1 接口文档</a> 中。密钥不会在页面中明文显示。</div></div>
+    <div class="callout info" style="margin-bottom:16px"><span>i</span><div><strong>接入文档：</strong>接入号、密钥、回调和监控端的配置方式见 <a href="/docs/legacy-api" target="_blank" rel="noopener">旧版接口文档</a>，新接入也可查看 <a href="/docs/api-v1" target="_blank" rel="noopener">V1 接口文档</a>。监控端文件在 <a href="/downloads" target="_blank" rel="noopener">下载中心</a>；旧版通信密钥可在具备管理权限时通过“监控端配置”查看并记录审计。</div></div>
     <section class="panel">
       <div class="panel-head"><div><h3>{{ auth.merchant?.name }} 的应用</h3><p>{{ items.length }} 个接入身份</p></div></div>
       <div class="data-table-wrap"><table class="data-table" v-loading="loading">
@@ -109,7 +134,11 @@ onMounted(load)
             <td>{{ (app.fee_bps / 100).toFixed(2) }}%<span class="cell-sub">{{ app.legacy_timeout_minutes }} 分钟超时</span></td>
             <td><span class="tag" :class="app.status === 'active' ? 'ok' : 'neutral'">{{ app.status === 'active' ? '已启用' : '已停用' }}</span></td>
             <td class="muted">{{ dt(app.updated_at) }}</td>
-            <td style="text-align:right;white-space:nowrap"><button v-if="canManage" class="btn btn-ghost btn-sm" @click="openEdit(app)">配置</button><button v-if="canManage" class="btn btn-quiet btn-sm" @click="rotateSecret(app)">轮换 V1 密钥</button></td>
+            <td class="app-actions">
+              <button v-if="canManage" class="btn btn-ghost btn-sm" @click="openEdit(app)">配置</button>
+              <button v-if="canManage" class="btn btn-ghost btn-sm" :disabled="!app.legacy_key_set" :title="app.legacy_key_set ? '查看监控端二维码和配置字符串' : '请先配置旧版通信密钥'" @click="openMonitorConfig(app)">监控端配置</button>
+              <button v-if="canManage" class="btn btn-quiet btn-sm" @click="rotateSecret(app)">轮换 V1 密钥</button>
+            </td>
           </tr>
           <tr v-if="!loading && !items.length"><td colspan="7"><div class="empty"><strong>还没有接入应用</strong>创建一个应用后，它会拥有独立的应用编号和接入凭据。</div></td></tr>
         </tbody>
@@ -135,13 +164,44 @@ onMounted(load)
     </el-dialog>
 
     <el-dialog v-model="secretsOpen" title="请立即保存接入凭据" width="560px" :close-on-click-modal="false">
-      <div class="callout warn" style="margin-bottom:16px"><span>!</span><div>密钥只在本次显示，关闭后平台不会再次明文展示。请只保存在商户的安全配置中，不要写入前端代码或日志。</div></div>
+      <div class="callout warn" style="margin-bottom:16px"><span>!</span><div>新接口密钥只在本次显示，关闭后平台不会再次明文展示。旧版通信密钥可由具备应用管理权限的成员通过“监控端配置”再次查看，并会记录审计。请只保存在商户的安全配置中，不要写入前端代码或日志。</div></div>
       <div class="secret-row" v-if="secrets.legacy_mid"><span class="key">旧版接入号 mid</span><b class="mono">{{ secrets.legacy_mid }}</b></div>
       <div v-if="secrets.legacy_key" class="secret-row"><span class="key">旧版通信密钥</span><b class="mono">{{ secrets.legacy_key }}</b></div>
       <div v-if="secrets.v2_key_id" class="secret-row"><span class="key">新接口 Key ID</span><b class="mono">{{ secrets.v2_key_id }}</b></div>
       <div v-if="secrets.v2_secret" class="secret-row"><span class="key">新接口密钥</span><b class="mono">{{ secrets.v2_secret }}</b></div>
       <div class="secret-box" v-if="secrets.legacy_key">旧版请求签名：md5(mid + payId + param + type + price + legacy_key)</div>
       <template #footer><button class="btn btn-primary" @click="secretsOpen=false">我已保存</button></template>
+    </el-dialog>
+
+    <el-dialog v-model="monitorOpen" title="监控端配置" width="680px" destroy-on-close @closed="clearMonitorConfig">
+      <div v-if="monitorLoading" class="monitor-state">正在生成监控端配置…</div>
+      <div v-else-if="monitorError" class="callout warn"><span>!</span><div>{{ monitorError }}</div></div>
+      <div v-else-if="monitor" class="monitor-config">
+        <div class="callout info"><span>i</span><div>用 <b>budpay.apk</b> 扫描右侧二维码，或在 APK 内手工粘贴下方配置字符串。两种方式写入的是同一份配置。</div></div>
+        <div class="monitor-grid">
+          <figure class="monitor-qr">
+            <img :src="monitor.qr_data_url" :alt="`${monitor.app_name} 的监控端配置二维码`" />
+            <figcaption>{{ monitor.app_name }} · 监控端二维码</figcaption>
+          </figure>
+          <div class="monitor-copy">
+            <span class="monitor-label">网关主机</span>
+            <b class="mono">{{ monitor.gateway_host }}</b>
+            <span class="monitor-label" style="margin-top:14px">配置字符串</span>
+            <code class="config-string">{{ monitor.config_string }}</code>
+            <button class="btn btn-primary btn-sm" type="button" @click="copy(monitor.config_string)">复制配置字符串</button>
+            <ol class="monitor-steps">
+              <li>在挂机手机安装并打开监控端，允许通知使用权。</li>
+              <li>扫码，或用“手工配置”粘贴上面的完整字符串。</li>
+              <li>保持手机联网、系统时间准确，并给监控端后台运行权限。</li>
+            </ol>
+          </div>
+        </div>
+        <div class="callout warn"><span>!</span><div>二维码和配置字符串包含旧版通信密钥，只应交给本商户的挂机手机。不要截图转发到群聊或公开页面。</div></div>
+        <div class="monitor-foot">
+          <a href="/downloads" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">打开下载中心 ↗</a>
+          <a href="/console/app-push" class="btn btn-ghost btn-sm">查看 AppPush 监控</a>
+        </div>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -150,4 +210,17 @@ onMounted(load)
 code { background:#edf0e9; padding:2px 5px; border-radius:4px; font-size:11px; }
 .form-actions { display:flex; justify-content:flex-end; gap:8px; }
 .apps-actions { flex-wrap:wrap; justify-content:flex-end; }
+.app-actions { display:flex; justify-content:flex-end; gap:4px; white-space:nowrap; }
+.monitor-state { padding:42px 10px; text-align:center; color:var(--muted); }
+.monitor-config { display:grid; gap:16px; }
+.monitor-grid { display:grid; grid-template-columns:210px minmax(0,1fr); gap:22px; align-items:start; }
+.monitor-qr { margin:0; border:1px solid var(--line); border-radius:14px; background:#f9f7ef; padding:14px; text-align:center; }
+.monitor-qr img { display:block; width:100%; max-width:180px; aspect-ratio:1; margin:0 auto; background:#fff; border-radius:8px; image-rendering:pixelated; }
+.monitor-qr figcaption { margin-top:10px; color:var(--muted); font-size:11px; line-height:1.6; }
+.monitor-copy { display:flex; flex-direction:column; align-items:flex-start; gap:8px; min-width:0; }
+.monitor-label { color:var(--muted); font-size:11px; font-weight:650; letter-spacing:.04em; }
+.config-string { display:block; width:100%; user-select:all; word-break:break-all; font-size:11px; line-height:1.75; background:#f2f3ea; border:1px solid #dfe4d7; border-radius:9px; padding:10px 12px; color:#264b3b; }
+.monitor-steps { margin:5px 0 0; padding-left:19px; color:var(--muted); font-size:12px; line-height:1.85; }
+.monitor-foot { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+@media (max-width:600px){ .monitor-grid{grid-template-columns:1fr;}.monitor-qr img{max-width:220px;} .app-actions{flex-wrap:wrap;} }
 </style>

@@ -35,6 +35,7 @@ const steps = [
           <a href="#flow">接入流程</a>
           <a href="#pricing">服务与费率</a>
           <router-link to="/docs">接口文档</router-link>
+          <router-link to="/downloads">下载中心</router-link>
           <a href="#developer">开发者</a>
         </nav>
         <div class="nav-actions">
@@ -173,7 +174,7 @@ const steps = [
     <footer class="portal-footer">
       <div class="footer-inner">
         <div class="footer-brand"><router-link to="/" class="brand"><BrandMark /><span>{{ site.name }}</span></router-link><p>为认真经营的人，提供清楚、稳妥的支付接入体验。</p></div>
-        <div class="footer-links"><a href="#capabilities">产品能力</a><a href="#flow">接入流程</a><router-link to="/docs">接口文档</router-link><router-link to="/console">控制台</router-link><a :href="'mailto:' + site.contact">{{ site.contact || '联系我们' }}</a></div>
+        <div class="footer-links"><a href="#capabilities">产品能力</a><a href="#flow">接入流程</a><router-link to="/docs">接口文档</router-link><router-link to="/downloads">下载中心</router-link><router-link to="/console">控制台</router-link><a :href="'mailto:' + site.contact">{{ site.contact || '联系我们' }}</a></div>
         <div class="footer-meta">© 2026 {{ site.name }} · 以正式签约渠道服务为准</div>
       </div>
     </footer>

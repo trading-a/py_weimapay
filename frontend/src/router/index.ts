@@ -6,6 +6,7 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
   routes: [
     { path: '/', name: 'portal', component: () => import('../views/Portal.vue') },
+    { path: '/downloads', name: 'downloads', component: () => import('../views/Downloads.vue'), meta: { title: '下载中心' } },
     { path: '/docs', redirect: '/docs/legacy-api' },
     { path: '/docs/:slug', name: 'docs', component: () => import('../views/Docs.vue'), meta: { title: '接口文档' } },
     { path: '/login', name: 'login', component: () => import('../views/Login.vue'), meta: { guest: true } },

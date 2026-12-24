@@ -34,3 +34,17 @@ def test_private_or_unknown_markdown_is_not_exposed(management):
         response = management.get(f"/api/integration-docs/{slug}")
         assert response.status_code == 404
     assert management.get("/api/integration-docs/architecture/raw").status_code == 404
+
+
+def test_public_docs_explain_monitor_flow_and_download_center(management):
+    legacy = management.get("/api/integration-docs/legacy-api").json()["markdown"]
+    assert "budpay.apk" in legacy
+    assert "[下载中心](/downloads)" in legacy
+    assert "监控端配置" in legacy
+    assert "配置二维码和配置字符串" in legacy
+    assert "只适用于旧版 `/createOrder`" in legacy
+    assert "不处理 QQ 钱包，也不能确认 V1 支付单" in legacy
+
+    v1 = management.get("/api/integration-docs/api-v1").json()["markdown"]
+    assert "V1 支付不使用 `budpay.apk`" in v1
+    assert "不能靠监控端心跳、页面跳转或通知截图确认" in v1

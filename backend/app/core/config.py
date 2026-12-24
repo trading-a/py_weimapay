@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     site_contact: str = "service@example.com"
     frontend_dist: str = ""
     docs_dir: str = ""
+    downloads_dir: str = ""
     enable_api_docs: bool = True
     platform_admin_url: str = "http://127.0.0.1:8100"
     platform_handoff_secret: str = "dev-only-platform-handoff-secret-change-me"
@@ -83,6 +84,12 @@ class Settings(BaseSettings):
         if self.docs_dir:
             return Path(self.docs_dir).resolve()
         return Path(__file__).resolve().parents[3] / "docs"
+
+    @property
+    def downloads_path(self) -> Path:
+        if self.downloads_dir:
+            return Path(self.downloads_dir).resolve()
+        return Path(__file__).resolve().parents[3] / "downloads"
 
 
 @lru_cache

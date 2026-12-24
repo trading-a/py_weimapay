@@ -192,6 +192,7 @@ onBeforeUnmount(() => {
         <nav class="docs-top-links">
           <router-link to="/">首页</router-link>
           <router-link to="/docs" class="active">接口文档</router-link>
+          <router-link to="/downloads">下载中心</router-link>
           <a href="/#flow">接入流程</a>
         </nav>
         <router-link class="btn btn-primary btn-sm" :to="auth.me ? '/console' : '/login'">{{ auth.me ? '进入控制台' : '登录 / 开始接入' }}</router-link>

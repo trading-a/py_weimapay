@@ -51,6 +51,7 @@ from app.services.control import (
     update_merchant_profile,
 )
 from app.services.internal_client import gateway_request
+from app.services.monitor_config import build_monitor_config
 from app.services.notifications import redact_notification_url
 from app.services.payments import (
     ACTIVE_PAYMENT_STATUSES,
@@ -529,6 +530,34 @@ def edit_app(
     )
     db.commit()
     return {"app": serialize_app(db, app), "secrets": secrets}
+
+
+@router.get("/apps/{app_id}/monitor-config")
+def app_monitor_config(
+    app_id: int,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
+    config = build_monitor_config(app)
+    add_audit(
+        db,
+        action="app.monitor_config.view",
+        actor_user_id=ctx.user.id,
+        merchant_id=app.merchant_id,
+        target_type="app",
+        target_id=app.public_id,
+        detail=app.name,
+    )
+    db.commit()
+    return {
+        "app_id": app.id,
+        "app_name": app.name,
+        "legacy_mid": app.legacy_mid,
+        "gateway_host": config.gateway_host,
+        "config_string": config.config_string,
+        "qr_data_url": config.qr_data_url,
+    }
 
 
 @router.post("/apps/{app_id}/rotate-v2-secret")

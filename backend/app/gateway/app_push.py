@@ -33,6 +33,17 @@ def _legacy_response(code: int, message: str) -> JSONResponse:
     return JSONResponse({"code": code, "msg": message, "data": None})
 
 
+def _timestamp_seconds(raw: str) -> int | None:
+    """旧 APK 发 13 位毫秒，新调用方发 10 位秒；签名始终使用原始字符串。"""
+    if not raw.isdigit():
+        return None
+    if len(raw) == 13:
+        return int(raw) // 1000
+    if len(raw) == 10:
+        return int(raw)
+    return None
+
+
 def _request_headers(request: Request) -> dict[str, str]:
     hidden = {"cookie", "authorization", "proxy-authorization"}
     return {
@@ -98,10 +109,7 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
                 if not supplied_sign or not hmac.compare_digest(supplied_sign, expected):
                     outcome, message = "signature_invalid", "签名校验不通过"
                 else:
-                    try:
-                        pushed_at = int(timestamp_text)
-                    except (TypeError, ValueError):
-                        pushed_at = None
+                    pushed_at = _timestamp_seconds(timestamp_text)
                     if pushed_at is None:
                         outcome, message = "invalid_params", "时间戳无效"
                     elif abs(int(time.time()) - pushed_at) > get_settings().app_push_timestamp_tolerance_seconds:
@@ -180,3 +188,28 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
     )
     db.commit()
     return _legacy_response(response_code, message)
+
+
+@router.get("/appHeart")
+async def app_heart(request: Request, db: Session = Depends(get_db)):
+    """兼容旧监控端心跳；只做验签和校时，不参与支付确认。"""
+    try:
+        params = await _read_params(request)
+    except Exception as exc:
+        return JSONResponse(str(exc)[:500])
+    mid = str(params.get("id") or "").strip()
+    publication = get_publication_by_legacy_mid(db, mid) if mid else None
+    if publication is None:
+        return JSONResponse("无商户号！")
+    legacy_key = decrypt_secret(snapshot_of(publication).get("legacy_key_enc"))
+    timestamp_text = str(params.get("t") or "")
+    supplied_sign = str(params.get("sign") or "").lower()
+    expected = hashlib.md5((timestamp_text + legacy_key).encode("utf-8")).hexdigest()
+    if not supplied_sign or not hmac.compare_digest(supplied_sign, expected):
+        return JSONResponse("签名校验不通过")
+    pushed_at = _timestamp_seconds(timestamp_text)
+    if pushed_at is None:
+        return JSONResponse("时间戳无效")
+    if abs(int(time.time()) - pushed_at) > get_settings().app_push_timestamp_tolerance_seconds:
+        return JSONResponse("时间戳超出允许范围")
+    return JSONResponse("监控心跳正常！")
