@@ -67,7 +67,7 @@ export function statusClass(status: string): string {
 }
 
 export function channelName(code: string | null | undefined): string {
-  return ({ wechat_qr: '微信支付', alipay_qr: '支付宝', wechat: '微信支付', alipay: '支付宝' } as Record<string, string>)[code || ''] || code || '—'
+  return ({ wechat_qr: '微信支付', alipay_qr: '支付宝', wechat: '微信支付', alipay: '支付宝', unknown: '未知渠道' } as Record<string, string>)[code || ''] || code || '—'
 }
 
 export function timezoneLabel(value: string | null | undefined): string {

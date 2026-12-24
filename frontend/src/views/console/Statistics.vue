@@ -64,11 +64,11 @@ onMounted(async () => {
     </div>
 
     <template v-if="data">
-      <div class="kpi-grid">
-        <div class="kpi dark"><span>成功收款</span><strong>{{ money(data.totals.paid_amount) }}</strong><small>{{ data.totals.paid_count }} 笔 · 客单价 {{ money(data.totals.average_ticket) }}</small><i>01</i></div>
-        <div class="kpi"><span>净收款</span><strong>{{ money(data.totals.net_amount) }}</strong><small>成功收款减去已发生退款</small><i>02</i></div>
-        <div class="kpi clay"><span>已发生退款</span><strong>{{ money(data.totals.refund_amount) }}</strong><small>{{ data.totals.refund_count }} 笔退款</small><i>03</i></div>
-        <div class="kpi"><span>平台费用</span><strong>{{ money(data.totals.fee_amount) }}</strong><small>按每笔成功收款时的费率快照累计</small><i>04</i></div>
+      <div class="stat-grid">
+        <div class="stat-card dark"><div class="label"><span>成功收款</span><span>01</span></div><div class="value">{{ money(data.totals.paid_amount) }}</div><div class="sub">{{ data.totals.paid_count }} 笔 · 客单价 {{ money(data.totals.average_ticket) }}</div></div>
+        <div class="stat-card"><div class="label"><span>净收款</span><span>02</span></div><div class="value">{{ money(data.totals.net_amount) }}</div><div class="sub">成功收款减去已发生退款</div></div>
+        <div class="stat-card warm"><div class="label"><span>已发生退款</span><span>03</span></div><div class="value">{{ money(data.totals.refund_amount) }}</div><div class="sub">{{ data.totals.refund_count }} 笔退款</div></div>
+        <div class="stat-card"><div class="label"><span>平台费用</span><span>04</span></div><div class="value">{{ money(data.totals.fee_amount) }}</div><div class="sub">按每笔成功收款时的费率快照累计</div></div>
       </div>
 
       <div class="stats-grid">
@@ -147,16 +147,8 @@ onMounted(async () => {
 .field-select.compact { width:auto; min-width:118px; padding:8px 28px 8px 10px; font-size:11px; }
 .bar-spacer { flex:1; }
 .range-label { color:#909990; font-size:10px; }
-.kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px; margin-bottom:15px; }
-.kpi { position:relative; overflow:hidden; background:var(--card); border:1px solid var(--line); border-radius:15px; padding:18px 18px 16px; min-height:126px; }
-.kpi > span { display:block; color:var(--muted); font-size:11px; font-weight:600; }
-.kpi strong { display:block; font-family:Georgia,"Times New Roman",serif; font-size:30px; line-height:1.3; font-weight:500; letter-spacing:-.03em; margin:11px 0 5px; font-variant-numeric:tabular-nums; }
-.kpi small { color:var(--muted); font-size:10px; }
-.kpi i { position:absolute; right:14px; top:13px; font-family:Georgia,serif; font-size:20px; font-style:italic; color:#c9c8ba; opacity:.55; }
-.kpi.dark { background:var(--green-900); border-color:var(--green-900); color:#f7f4e8; box-shadow:0 14px 32px rgba(16,62,50,.16); }
-.kpi.dark span,.kpi.dark small { color:#a8bdaf; } .kpi.dark i { color:#628274; }
-.kpi.clay { background:#ecdfd2; border-color:#e3d1bf; } .kpi.clay i { color:#b89e86; }
 .stats-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(270px,.62fr); gap:15px; margin-bottom:15px; align-items:stretch; }
+.stats-grid > .panel { min-width:0; }
 .trend-panel .panel-head,.channel-panel .panel-head,.lower-grid .panel-head { padding:18px 20px; }
 .trend-legend { display:flex; gap:15px; color:var(--muted); font-size:10px; flex-wrap:wrap; }
 .dot { display:inline-block; width:7px; height:7px; border-radius:3px; margin-right:6px; vertical-align:middle; }
@@ -196,6 +188,6 @@ onMounted(async () => {
 .mini-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:130px; color:var(--muted); font-size:11px; text-align:center; gap:5px; }.mini-empty strong{color:var(--ink);font-size:12px}
 .small-link { font-size:11px; }
 .merchant-panel { margin-bottom:10px; }
-@media(max-width:1150px){.kpi-grid{grid-template-columns:repeat(2,1fr)}.stats-grid{grid-template-columns:1fr}.lower-grid{grid-template-columns:1fr}}
-@media(max-width:650px){.kpi-grid{grid-template-columns:1fr}.metric-line{grid-template-columns:repeat(2,1fr)}.bar-divider{display:none}.range-label{flex-basis:100%}}
+@media(max-width:1150px){.stats-grid{grid-template-columns:1fr}.lower-grid{grid-template-columns:1fr}}
+@media(max-width:650px){.trend-plot{gap:6px}.y-axis{width:42px;font-size:8px}.bars{gap:1.5px}.column{min-width:0}.x-label{font-size:8px}.metric-line{grid-template-columns:repeat(2,1fr)}.bar-divider{display:none}.range-label{flex-basis:100%}}
 </style>

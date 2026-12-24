@@ -29,10 +29,10 @@ const scope = useScopedLoader(load)
 
 <template>
   <div>
-    <div class="page-head"><div><span class="eyebrow">通知发送</span><h1>通知记录</h1><p>当前范围：{{ scope.scopeLabel }}。支付成功后，系统会按订单登记的通知地址发送通知；一次失败不会影响已确认的收款。</p></div></div>
+    <div class="page-head"><div><span class="eyebrow">Notification log</span><h1>通知记录</h1><p>当前范围：{{ scope.scopeLabel }}。支付成功后，系统会按订单登记的通知地址发送通知；一次失败不会影响已确认的收款。</p></div></div>
     <div class="callout info" style="margin-bottom:16px"><span>i</span><div>没有登记通知地址的订单不会发送通知。通知连续失败时，请先确认通知地址能正常访问，再在本页重试。</div></div>
     <section class="panel">
-      <div class="toolbar"><span class="legend">通知记录</span><span class="spacer"></span><span class="muted" style="font-size:11px">共 {{ total }} 条</span></div>
+      <div class="toolbar"><span class="toolbar-title">通知记录</span><span class="spacer"></span><span class="muted" style="font-size:11px">共 {{ total }} 条</span></div>
       <div class="data-table-wrap"><table class="data-table" v-loading="loading">
           <thead><tr><th>事件</th><th>应用</th><th>支付单 / 商户订单</th><th>状态</th><th>发送次数</th><th>最近结果</th><th>下次 / 送达</th><th></th></tr></thead>
           <tbody>

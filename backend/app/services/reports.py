@@ -247,10 +247,13 @@ def statistics(
     }
     channels = []
     for bucket in sorted(channel_map.values(), key=lambda item: item["paid_amount"], reverse=True):
+        display_name = channel_labels.get(bucket["channel"])
+        if display_name is None:
+            display_name = "未知渠道" if bucket["channel"] == "unknown" else bucket["channel"]
         channels.append(
             {
                 **bucket,
-                "display_name": channel_labels.get(bucket["channel"], bucket["channel"]),
+                "display_name": display_name,
                 "share_bps": int(bucket["paid_amount"] * 10000 / paid_total) if paid_total else 0,
             }
         )

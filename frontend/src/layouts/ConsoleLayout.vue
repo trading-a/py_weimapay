@@ -183,6 +183,10 @@ onMounted(async () => {
 <style scoped>
 .console-shell { min-height:100vh; background:#f3f1e9; }
 .sidebar { position:fixed; z-index:30; left:0; top:0; bottom:0; width:242px; display:flex; flex-direction:column; background:var(--green-950); color:#e8efe6; padding:25px 16px 17px; overflow-y:auto; }
+.sidebar { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.18) transparent; }
+.sidebar::-webkit-scrollbar { width:6px; }
+.sidebar::-webkit-scrollbar-thumb { background:rgba(255,255,255,.18); border-radius:99px; }
+.sidebar::-webkit-scrollbar-track { background:transparent; }
 .side-brand { display:flex; align-items:center; gap:11px; padding:0 8px 24px; }
 .side-brand-text { font-size:17px; font-weight:700; letter-spacing:-.02em; color:#f8f5eb; }
 .side-brand-text small { display:block; margin-top:3px; color:#728e7f; font-size:8px; font-weight:600; letter-spacing:.15em; }

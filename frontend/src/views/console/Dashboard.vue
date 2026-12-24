@@ -103,10 +103,10 @@ const scope = useScopedLoader(load)
       </div>
 
       <div class="stat-grid">
-        <div class="stat-card dark"><div class="label"><span>成功收款</span><span>14 DAYS</span></div><div class="value">{{ money(data.totals.paid_amount) }}</div><div class="sub">{{ data.totals.paid_count }} 笔已确认支付</div></div>
-        <div class="stat-card"><div class="label"><span>已退款</span><span>01</span></div><div class="value">{{ money(data.totals.refund_amount) }}</div><div class="sub">{{ data.totals.refund_count }} 笔退款</div></div>
-        <div class="stat-card"><div class="label"><span>净收款</span><span>02</span></div><div class="value">{{ money(data.totals.net_amount) }}</div><div class="sub">成功收款减退款</div></div>
-        <div class="stat-card warm"><div class="label"><span>手续费（估算）</span><span>03</span></div><div class="value">{{ money(data.totals.fee_amount) }}</div><div class="sub">按成功收款时的费率计算</div></div>
+        <div class="stat-card dark"><div class="label"><span>成功收款</span><span>01</span></div><div class="value">{{ money(data.totals.paid_amount) }}</div><div class="sub">{{ data.totals.paid_count }} 笔已确认支付</div></div>
+        <div class="stat-card"><div class="label"><span>已退款</span><span>02</span></div><div class="value">{{ money(data.totals.refund_amount) }}</div><div class="sub">{{ data.totals.refund_count }} 笔退款</div></div>
+        <div class="stat-card"><div class="label"><span>净收款</span><span>03</span></div><div class="value">{{ money(data.totals.net_amount) }}</div><div class="sub">成功收款减退款</div></div>
+        <div class="stat-card warm"><div class="label"><span>手续费（估算）</span><span>04</span></div><div class="value">{{ money(data.totals.fee_amount) }}</div><div class="sub">按成功收款时的费率计算</div></div>
       </div>
 
       <div class="dash-grid">
@@ -163,7 +163,7 @@ const scope = useScopedLoader(load)
         <div class="field"><label>联系人</label><input v-model="createForm.contact_name" class="field-input" /></div>
         <div class="field"><label>联系电话</label><input v-model="createForm.contact_phone" class="field-input" /></div>
         <div class="field full"><label>备注</label><textarea v-model="createForm.remark" class="field-input" maxlength="500"></textarea></div>
-        <div class="callout info full">新商户会进入待审核状态，当前账号自动成为所有者，并切换到新商户工作空间。</div>
+        <div class="callout info full"><span>i</span><div>新商户会进入待审核状态，当前账号自动成为所有者，并切换到新商户工作空间。</div></div>
         <div class="full" style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn btn-ghost" @click="showCreate=false">取消</button><button class="btn btn-primary" :disabled="creating">{{ creating ? '创建中…' : '创建商户' }}</button></div>
       </form>
     </el-dialog>

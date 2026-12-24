@@ -183,7 +183,7 @@ const scope = useScopedLoader(async () => {
   <div>
     <div class="page-head">
       <div>
-        <span class="eyebrow">到账监控</span>
+        <span class="eyebrow">Payment monitor</span>
         <h1>到账监控</h1>
         <p>当前范围：{{ scope.scopeLabel }}。这里查看收款监控端上报、支付确认和后续通知结果。</p>
       </div>
@@ -221,31 +221,19 @@ const scope = useScopedLoader(async () => {
       </div>
     </div>
 
-    <section class="panel" style="margin-bottom:16px">
+    <section class="panel">
       <div class="toolbar">
         <select v-model="filters.outcome" class="field-select" style="width:180px">
           <option value="">全部处理结果</option>
           <option v-for="(item, key) in outcomeMeta" :key="key" :value="key">{{ item.label }}</option>
         </select>
-        <input
-          v-model="filters.keyword"
-          class="field-input"
-          placeholder="接入号 / 支付单 / 商户订单号"
-          style="width:285px"
-          @keyup.enter="search"
-        />
-        <button class="btn btn-primary btn-sm" @click="search">查询</button>
-        <button class="btn btn-ghost btn-sm" @click="resetFilters">重置</button>
+        <div class="search-input" style="width:285px">
+          <input v-model="filters.keyword" placeholder="接入号 / 支付单 / 商户订单号" @keyup.enter="search" />
+        </div>
+        <button class="btn btn-primary btn-sm" @click="search">筛选</button>
+        <button class="btn btn-quiet btn-sm" @click="resetFilters">重置</button>
         <span class="spacer"></span>
-        <span class="muted" style="font-size:11px">最近收到：{{ summary.last_received_at ? fullDt(summary.last_received_at) : '暂无' }}</span>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="toolbar">
-        <span class="legend">当前范围的到账监控记录</span>
-        <span class="spacer"></span>
-        <span class="muted" style="font-size:11px">共 {{ total }} 条</span>
+        <span class="muted" style="font-size:11px">共 {{ total }} 条 · 最近收到：{{ summary.last_received_at ? fullDt(summary.last_received_at) : '暂无' }}</span>
       </div>
       <div class="data-table-wrap">
         <table class="data-table" v-loading="loading" style="min-width:1040px">

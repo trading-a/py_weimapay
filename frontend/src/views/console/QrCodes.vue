@@ -183,11 +183,11 @@ onBeforeUnmount(clearPreview)
       <div class="actions"><button v-if="canManage" class="btn btn-primary btn-sm" :disabled="scope.selectedApp?.status === 'disabled'" :title="scope.selectedApp?.status === 'disabled' ? '停用应用不能新增二维码' : ''" @click="openCreate">＋ 新增二维码</button></div>
     </div>
     <div class="callout info" style="margin-bottom:16px"><span>i</span><div>二维码和识别结果只用于展示、管理和核对，<strong>不会改变订单的支付状态</strong>；是否到账以支付渠道确认的结果为准。</div></div>
-    <div class="qr-summary">
-      <div><span>全部二维码</span><b>{{ summary.total }}</b></div>
-      <div><span>启用中</span><b>{{ summary.active }}</b></div>
-      <div><span>固定金额</span><b>{{ summary.fixed }}</b></div>
-      <div><span>已识别内容</span><b>{{ summary.recognized }}</b></div>
+    <div class="stat-grid">
+      <div class="stat-card dark"><div class="label"><span>全部二维码</span><span>01</span></div><div class="value">{{ summary.total }}</div><div class="sub">当前范围全部二维码</div></div>
+      <div class="stat-card"><div class="label"><span>启用中</span><span>02</span></div><div class="value">{{ summary.active }}</div><div class="sub">当前可用的二维码</div></div>
+      <div class="stat-card"><div class="label"><span>固定金额</span><span>03</span></div><div class="value">{{ summary.fixed }}</div><div class="sub">已设置固定收款金额</div></div>
+      <div class="stat-card"><div class="label"><span>已识别内容</span><span>04</span></div><div class="value">{{ summary.recognized }}</div><div class="sub">已解析二维码内容</div></div>
     </div>
     <section class="panel">
       <div class="toolbar">
@@ -268,9 +268,6 @@ onBeforeUnmount(clearPreview)
 </template>
 
 <style scoped>
-.qr-summary { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:15px; }
-.qr-summary > div { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; display:flex; align-items:baseline; justify-content:space-between; }
-.qr-summary span { color:var(--muted); font-size:11px; }.qr-summary b { font-family:Georgia,serif; font-size:23px; font-weight:500; }
 .qr-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:15px; padding:19px; min-height:150px; }
 .qr-card { display:flex; flex-direction:column; background:#fbfaf4; border:1px solid var(--line); border-radius:15px; overflow:hidden; transition:transform .18s, box-shadow .18s; }
 .qr-card:hover { transform:translateY(-2px); box-shadow:0 14px 28px rgba(36,48,38,.08); }
@@ -299,5 +296,5 @@ onBeforeUnmount(clearPreview)
 .upload-control { display:flex; flex-direction:column; align-items:flex-start; gap:6px; font-size:11px; }.upload-control small{font-size:10px}
 .form-actions { display:flex; justify-content:flex-end; gap:8px; padding-top:5px; }
 @media(max-width:1100px){.qr-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:760px){.qr-grid{grid-template-columns:1fr;padding:13px}.qr-summary{grid-template-columns:repeat(2,1fr)}.qr-image-wrap{height:175px}}
+@media(max-width:760px){.qr-grid{grid-template-columns:1fr;padding:13px}.qr-image-wrap{height:175px}}
 </style>

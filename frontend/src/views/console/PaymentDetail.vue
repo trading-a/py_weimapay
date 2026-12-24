@@ -122,7 +122,7 @@ onMounted(load)
       </section>
 
       <el-dialog v-model="refundDialog" title="发起退款" width="440px">
-        <div class="callout info" style="margin-bottom:16px">退款对象：<strong>{{ payment.merchant_name }} / {{ payment.app_name }}</strong>。当前可退 <strong>{{ money(remaining) }}</strong>；提交后由系统向支付渠道发起退款，处理中的退款不能再重复使用额度。</div>
+        <div class="callout info" style="margin-bottom:16px"><span>i</span><div>退款对象：<strong>{{ payment.merchant_name }} / {{ payment.app_name }}</strong>。当前可退 <strong>{{ money(remaining) }}</strong>；提交后由系统向支付渠道发起退款，处理中的退款不能再重复使用额度。</div></div>
         <div class="field" style="margin-bottom:14px"><label>退款金额（元）</label><input v-model="form.amount" class="field-input" inputmode="decimal" placeholder="0.00" /><div class="hint">以人民币元填写，最多两位小数，提交后会换算为整数分。</div></div>
         <div class="field"><label>退款原因</label><textarea v-model="form.reason" class="field-input" maxlength="300" placeholder="例如：用户申请取消服务（可选）"></textarea></div>
         <template #footer><button class="btn btn-ghost" @click="refundDialog=false">取消</button><button class="btn btn-primary" :disabled="refunding" @click="submitRefund" style="margin-left:8px">{{ refunding ? '提交中…' : '确认退款' }}</button></template>
