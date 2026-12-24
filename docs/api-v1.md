@@ -192,7 +192,7 @@ lower_hex(sha256(raw_body))
 {"request_id":"req_...","code":"ORDER_NO_CONFLICT","message":"...","data":null}
 ```
 
-常见错误代码：`UNAUTHORIZED`、`SIGNATURE_INVALID`、`TIMESTAMP_INVALID`、`NONCE_REUSED`、`INVALID_REQUEST`、`ORDER_NO_CONFLICT`、`PAYMENT_STATE_CONFLICT`、`REFUND_EXCEEDS_AVAILABLE`、`NOT_FOUND`、`CHANNEL_UNAVAILABLE`。
+常见错误代码：`UNAUTHORIZED`、`SIGNATURE_INVALID`、`TIMESTAMP_INVALID`、`NONCE_REUSED`、`INVALID_REQUEST`、`ORDER_NO_CONFLICT`、`PAYMENT_STATE_CONFLICT`、`PAYMENT_ALREADY_PAID`、`REFUND_EXCEEDS_AVAILABLE`、`NOT_FOUND`、`CHANNEL_UNAVAILABLE`。
 
 ## 创建支付
 
@@ -273,7 +273,7 @@ GET /v1/refunds/{refund_id}
 POST /v1/payments/{payment_id}/close
 ```
 
-无 body，仍需空请求体签名。关闭成功或已取消返回 `200`，结果为 `canceled`；仍在等渠道确认返回 `202` 和 `closing`；已成功则返回 `409 PAYMENT_STATE_CONFLICT`。重复关闭不产生新尝试，也不会产生新的扣款。
+无 body，仍需空请求体签名。关闭成功或已取消返回 `200`，结果为 `canceled`；仍在等渠道确认返回 `202` 和 `closing`；已成功则返回 `409 PAYMENT_ALREADY_PAID`。重复关闭不产生新尝试，也不会产生新的扣款。
 
 ## 退款
 
