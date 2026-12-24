@@ -53,6 +53,12 @@ const router = createRouter({
           meta: { title: '通知记录', merchant: 'merchant:notifications:read' },
         },
         {
+          path: 'app-push',
+          name: 'app-push',
+          component: () => import('../views/console/AppPush.vue'),
+          meta: { title: 'AppPush 监控', merchant: 'merchant:notifications:read' },
+        },
+        {
           path: 'apps',
           name: 'apps',
           component: () => import('../views/console/Apps.vue'),

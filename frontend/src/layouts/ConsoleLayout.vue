@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
-  ArrowDown, Bell, DataAnalysis, Fold, Grid,
+  ArrowDown, Bell, Cellphone, DataAnalysis, Fold, Grid,
   RefreshLeft, Setting, Shop, SwitchButton, Tickets, User, Picture, TrendCharts, Reading, OfficeBuilding,
 } from '@element-plus/icons-vue'
 import BrandMark from '../components/BrandMark.vue'
@@ -38,6 +38,7 @@ const navGroups = computed(() => {
       { to: '/console/qrcodes', label: '二维码管理', icon: Picture, need: 'merchant:qrcodes:read' },
       { to: '/console/refunds', label: '退款记录', icon: RefreshLeft, need: 'merchant:refunds:read' },
       { to: '/console/notifications', label: '通知记录', icon: Bell, need: 'merchant:notifications:read' },
+      { to: '/console/app-push', label: 'AppPush 监控', icon: Cellphone, need: 'merchant:notifications:read' },
     ] })
     run.push({ label: '接入与团队', items: [
       { to: '/console/apps', label: '应用管理', icon: Grid, need: 'merchant:apps:read' },

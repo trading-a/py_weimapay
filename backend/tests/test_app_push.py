@@ -4,11 +4,13 @@ import hashlib
 import json
 import time
 
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.core.db import SessionLocal
-from app.models import AppPushLog, NotificationJob, Payment
-from conftest import legacy_create
+from app.management.main import app as management_app
+from app.models import AppPushLog, Merchant, NotificationJob, Payment
+from conftest import legacy_create, login
 
 
 def _push_params(data, *, price="1.00", typ="1", timestamp=None, sign=None):
@@ -135,3 +137,120 @@ def test_app_push_rejections_are_all_recorded(gateway, data):
         assert payment is not None and payment.status == "pending"
     finally:
         db.close()
+
+
+def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway, data):
+    owner = login(management, data["merchant_email"], data["merchant_password"])
+    assert owner["active_scope"]["type"] == "merchant"
+
+    created = legacy_create(
+        gateway,
+        data,
+        "MERCHANT-MONITOR-1",
+        price="1.00",
+        notify_url="http://merchant.test/monitor-notify",
+    )
+    assert created.json()["code"] == 1, created.text
+    pushed = gateway.post("/appPush", data=_push_params(data))
+    assert pushed.json()["code"] == 1, pushed.text
+    bad = gateway.post("/appPush", data=_push_params(data, sign="0" * 32))
+    assert bad.json()["code"] == -1
+
+    with SessionLocal() as db:
+        other = Merchant(
+            public_id="mch_other_monitor",
+            name="另一个商户",
+            status="active",
+        )
+        db.add(other)
+        db.flush()
+        other_log = AppPushLog(
+            mid="other-mid",
+            outcome="accepted",
+            success=True,
+            response_code=1,
+            message="成功",
+            merchant_id=other.id,
+        )
+        db.add(other_log)
+        db.commit()
+        other_log_id = other_log.id
+
+    listing = management.get("/api/console/app-push")
+    assert listing.status_code == 200, listing.text
+    body = listing.json()
+    assert body["total"] == 2
+    assert other_log_id not in {item["id"] for item in body["items"]}
+    by_outcome = {item["outcome"]: item for item in body["items"]}
+    assert set(by_outcome) == {"accepted", "signature_invalid"}
+    accepted = by_outcome["accepted"]
+    assert accepted["app_name"] == "测试主应用"
+    assert accepted["payment_public_id"] is not None
+    assert accepted["notification_job_id"] is not None
+    assert by_outcome["signature_invalid"]["payment_public_id"] is None
+
+    detail = management.get(f"/api/console/app-push/{accepted['id']}")
+    assert detail.status_code == 200, detail.text
+    packet = detail.json()
+    assert packet["request"]["params"]["id"] == data["legacy_mid"]
+    assert "sign" in packet["request"]["params"]
+    assert packet["response"]["body"]["code"] == 1
+    assert packet["payment"]["public_id"] == accepted["payment_public_id"]
+    assert packet["payment"]["merchant_order_no"] == "MERCHANT-MONITOR-1"
+    assert packet["notification"] is not None
+    assert packet["notification_attempts"] == []
+
+    hidden = management.get(f"/api/console/app-push/{other_log_id}")
+    assert hidden.status_code == 404
+
+    filtered = management.get(
+        "/api/console/app-push", params={"outcome": "signature_invalid"}
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["outcome"] == "signature_invalid"
+    by_keyword = management.get(
+        "/api/console/app-push", params={"keyword": "MERCHANT-MONITOR-1"}
+    )
+    assert by_keyword.status_code == 200
+    assert by_keyword.json()["total"] == 1
+    assert by_keyword.json()["items"][0]["id"] == accepted["id"]
+    by_app = management.get(
+        "/api/console/app-push", params={"app_id": data["app_id"]}
+    )
+    assert by_app.json()["total"] == 2
+    unknown_app = management.get(
+        "/api/console/app-push", params={"app_id": 999999}
+    )
+    assert unknown_app.json()["total"] == 0
+
+    summary = management.get("/api/console/app-push/summary")
+    assert summary.status_code == 200
+    summary_data = summary.json()
+    assert summary_data["total"] == 2
+    assert summary_data["accepted"] == 1
+    assert summary_data["signature_invalid"] == 1
+    assert summary_data["last_received_at"] is not None
+    summary_by_app = management.get(
+        "/api/console/app-push/summary", params={"app_id": data["app_id"]}
+    )
+    assert summary_by_app.json()["total"] == 2
+    summary_unknown_app = management.get(
+        "/api/console/app-push/summary", params={"app_id": 999999}
+    )
+    assert summary_unknown_app.json()["total"] == 0
+    assert summary_unknown_app.json()["last_received_at"] is None
+
+    with TestClient(management_app, base_url="http://127.0.0.1:8000") as patron:
+        registered = patron.post(
+            "/api/auth/register",
+            json={
+                "email": "apppush-patron@test.local",
+                "password": "Patron@123456",
+                "display_name": "无商户账号",
+            },
+        )
+        assert registered.status_code == 200, registered.text
+        denied = patron.get("/api/console/app-push")
+        assert denied.status_code == 403
+        assert patron.get("/api/console/app-push/summary").status_code == 403

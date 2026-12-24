@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -18,12 +19,14 @@ from app.management.deps import (
 )
 from app.models import (
     AppPublication,
+    AppPushLog,
     AuditLog,
     BrowserSession,
     ChannelAccount,
     Merchant,
     MerchantApp,
     MerchantMember,
+    NotificationAttempt,
     NotificationJob,
     Payment,
     PaymentAttempt,
@@ -48,6 +51,7 @@ from app.services.control import (
     update_merchant_profile,
 )
 from app.services.internal_client import gateway_request
+from app.services.notifications import redact_notification_url
 from app.services.payments import (
     ACTIVE_PAYMENT_STATUSES,
     serialize_attempt,
@@ -116,6 +120,54 @@ def _job_view(job: NotificationJob, payment: Payment | None = None) -> dict:
         "last_attempt_at": iso_utc(job.last_attempt_at),
         "delivered_at": iso_utc(job.delivered_at),
         "created_at": iso_utc(job.created_at),
+    }
+
+
+def _json_dict(value: str) -> dict:
+    try:
+        parsed = json.loads(value or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _merchant_app_push_view(log: AppPushLog, db: Session, merchant_id: int) -> dict:
+    payment = db.get(Payment, log.payment_id) if log.payment_id else None
+    if payment is not None and payment.merchant_id != merchant_id:
+        payment = None
+    app = db.get(MerchantApp, log.app_id) if log.app_id else None
+    if app is not None and app.merchant_id != merchant_id:
+        app = None
+    job = db.get(NotificationJob, log.notification_job_id) if log.notification_job_id else None
+    if job is not None and job.merchant_id != merchant_id:
+        job = None
+    return {
+        "id": log.id,
+        "created_at": iso_utc(log.created_at),
+        "mid": log.mid,
+        "legacy_type": log.legacy_type,
+        "price_text": log.price_text,
+        "timestamp_text": log.timestamp_text,
+        "outcome": log.outcome,
+        "success": log.success,
+        "response_code": log.response_code,
+        "message": log.message,
+        "request_method": log.request_method,
+        "request_url": log.request_url,
+        "client_ip": log.client_ip,
+        "duration_ms": log.duration_ms,
+        "app_id": log.app_id,
+        "app_name": app.name if app else "未知应用",
+        "payment_id": log.payment_id,
+        "payment_public_id": payment.public_id if payment else None,
+        "order_no": payment.order_no if payment else None,
+        "merchant_order_no": payment.merchant_order_no if payment else None,
+        "notification_job_id": log.notification_job_id if job else None,
+        "notification_status": job.status if job else None,
+        "notification_attempts": job.attempts if job else 0,
+        "notification_last_http_status": job.last_http_status if job else None,
+        "notification_last_error": job.last_error if job else "",
+        "notification_delivered_at": iso_utc(job.delivered_at) if job else None,
     }
 
 
@@ -799,6 +851,163 @@ def resend(
     )
     db.commit()
     return {"ok": True}
+
+
+@router.get("/app-push")
+def app_push_events(
+    outcome: str | None = None,
+    app_id: int | None = None,
+    keyword: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    stmt = select(AppPushLog).where(AppPushLog.merchant_id == merchant_id)
+    if outcome:
+        stmt = stmt.where(AppPushLog.outcome == outcome.strip())
+    if app_id:
+        stmt = stmt.where(AppPushLog.app_id == app_id)
+    if keyword and keyword.strip():
+        like = f"%{keyword.strip()}%"
+        payment_ids = select(Payment.id).where(
+            Payment.merchant_id == merchant_id,
+            or_(
+                Payment.public_id.ilike(like),
+                Payment.order_no.ilike(like),
+                Payment.merchant_order_no.ilike(like),
+            ),
+        )
+        stmt = stmt.where(
+            or_(
+                AppPushLog.mid.ilike(like),
+                AppPushLog.client_ip.ilike(like),
+                AppPushLog.payment_id.in_(payment_ids),
+            )
+        )
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(
+        db.scalars(
+            stmt.order_by(AppPushLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        )
+    )
+    return {
+        "items": [_merchant_app_push_view(row, db, merchant_id) for row in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/app-push/summary")
+def app_push_summary(
+    app_id: int | None = None,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    stmt = select(AppPushLog.outcome, func.count()).where(
+        AppPushLog.merchant_id == merchant_id
+    )
+    if app_id:
+        stmt = stmt.where(AppPushLog.app_id == app_id)
+    stmt = stmt.group_by(AppPushLog.outcome)
+    counts = {str(outcome): int(count) for outcome, count in db.execute(stmt).all()}
+    last_stmt = select(func.max(AppPushLog.created_at)).where(
+        AppPushLog.merchant_id == merchant_id
+    )
+    if app_id:
+        last_stmt = last_stmt.where(AppPushLog.app_id == app_id)
+    return {
+        "total": sum(counts.values()),
+        "accepted": counts.get("accepted", 0),
+        "signature_invalid": counts.get("signature_invalid", 0),
+        "timestamp_invalid": counts.get("timestamp_invalid", 0),
+        "no_order": counts.get("no_order", 0),
+        "invalid_params": counts.get("invalid_params", 0),
+        "merchant_not_found": counts.get("merchant_not_found", 0),
+        "invalid_request": counts.get("invalid_request", 0),
+        "payment_conflict": counts.get("payment_conflict", 0),
+        "error": counts.get("error", 0),
+        "last_received_at": iso_utc(db.scalar(last_stmt)),
+    }
+
+
+@router.get("/app-push/{log_id}")
+def app_push_detail(
+    log_id: int,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    log = db.get(AppPushLog, log_id)
+    if log is None or log.merchant_id != merchant_id:
+        raise not_found("appPush 记录不存在")
+    data = _merchant_app_push_view(log, db, merchant_id)
+    data["request"] = {
+        "method": log.request_method,
+        "url": log.request_url,
+        "client_ip": log.client_ip,
+        "headers": _json_dict(log.request_headers),
+        "params": _json_dict(log.request_params),
+        "body": log.request_body,
+    }
+    data["response"] = {
+        "http_status": 200,
+        "body": _json_dict(log.response_body),
+        "duration_ms": log.duration_ms,
+    }
+    payment = db.get(Payment, log.payment_id) if log.payment_id else None
+    if payment is not None and payment.merchant_id != merchant_id:
+        payment = None
+    data["payment"] = (
+        {
+            "id": payment.id,
+            "public_id": payment.public_id,
+            "order_no": payment.order_no,
+            "merchant_order_no": payment.merchant_order_no,
+            "amount": payment.amount,
+            "currency": payment.currency,
+            "status": payment.status,
+            "legacy_type": payment.legacy_type,
+            "api_mode": payment.api_mode,
+            "notify_url": redact_notification_url(payment.notify_url),
+            "notify_acknowledged": payment.notify_acknowledged,
+            "paid_at": iso_utc(payment.paid_at),
+        }
+        if payment
+        else None
+    )
+    job = db.get(NotificationJob, log.notification_job_id) if log.notification_job_id else None
+    if job is not None and job.merchant_id != merchant_id:
+        job = None
+    data["notification"] = _job_view(job, payment) if job else None
+    attempts = (
+        list(
+            db.scalars(
+                select(NotificationAttempt)
+                .where(NotificationAttempt.job_id == job.id)
+                .order_by(NotificationAttempt.id.asc())
+            )
+        )
+        if job
+        else []
+    )
+    data["notification_attempts"] = [
+        {
+            "id": item.id,
+            "attempt_no": item.attempt_no,
+            "started_at": iso_utc(item.started_at),
+            "finished_at": iso_utc(item.finished_at),
+            "duration_ms": item.duration_ms,
+            "success": item.success,
+            "response_status": item.response_status,
+            "error_message": item.error_message,
+        }
+        for item in attempts
+    ]
+    return data
 
 
 @router.get("/audit")
