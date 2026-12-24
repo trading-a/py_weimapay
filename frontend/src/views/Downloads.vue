@@ -68,7 +68,7 @@ onMounted(async () => {
         <router-link to="/" class="dl-brand"><BrandMark /><span>微码支付<small>DOWNLOAD CENTER</small></span></router-link>
         <nav class="dl-top-links" aria-label="主导航">
           <router-link to="/">首页</router-link>
-          <router-link to="/docs">接入文档</router-link>
+          <router-link to="/docs">接口文档</router-link>
           <router-link to="/downloads" class="active">工具下载</router-link>
         </nav>
         <router-link class="btn btn-primary btn-sm" :to="auth.me ? '/console' : '/login'">{{ auth.me ? '进入控制台' : '登录 / 开始接入' }}</router-link>

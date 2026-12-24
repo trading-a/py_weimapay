@@ -80,7 +80,6 @@
         <h4>通知记录</h4>
         <el-table :data="detail.data.notifications" size="small" empty-text="暂无通知">
           <el-table-column prop="event_type" label="事件" min-width="165" />
-          <el-table-column prop="mode" label="方式" width="95" />
           <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="tagType(row.status)">{{ notifyStatus[row.status] || row.status }}</el-tag></template></el-table-column>
           <el-table-column prop="attempts" label="尝试" width="65" />
           <el-table-column prop="last_error" label="最近错误" min-width="140" show-overflow-tooltip />

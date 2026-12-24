@@ -78,8 +78,8 @@ const scope = useScopedLoader(load)
         </div>
         <div class="onboard-side">
           <div class="onboard-step"><b>1</b><div><h4>创建商户</h4><p>生成待审核的商户资料，你自动成为所有者。</p></div></div>
-          <div class="onboard-step"><b>2</b><div><h4>审核通过后配置应用</h4><p>按接入方式配置应用并获取接入信息；已有系统可沿用原来的接入信息。</p></div></div>
-          <div class="onboard-step"><b>3</b><div><h4>联调并上线</h4><p>如需技术对接，可按接入说明完成联调；开通正式收款后即可上线。</p></div></div>
+          <div class="onboard-step"><b>2</b><div><h4>审核通过后配置应用</h4><p>按接口文档配置应用并获取接入信息。</p></div></div>
+          <div class="onboard-step"><b>3</b><div><h4>联调并上线</h4><p>如需技术对接，可按接口文档完成联调；开通正式收款后即可上线。</p></div></div>
           <div class="onboard-note"><span>提示</span>提交资料后由平台审核。审核通过并开通正式收款后，才能收取真实款项。</div>
         </div>
       </div>

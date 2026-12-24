@@ -64,7 +64,7 @@ function closeMobile() {
           <span class="nav-icon" :class="item.tone" aria-hidden="true"><component :is="item.icon" /></span>
           <span>{{ item.label }}</span>
         </a>
-        <router-link to="/docs" @click="closeMobile">接入文档</router-link>
+        <router-link to="/docs" @click="closeMobile">接口文档</router-link>
         <router-link to="/downloads" @click="closeMobile">工具下载</router-link>
         <router-link v-if="!auth.me" to="/login" @click="closeMobile">登录</router-link>
         <router-link v-else to="/console" @click="closeMobile" class="mobile-console-link"><Monitor class="mobile-console-icon" aria-hidden="true" />进入控制台</router-link>
@@ -83,7 +83,7 @@ function closeMobile() {
               <a class="btn hero-secondary" href="#flow">了解接入流程</a>
             </div>
             <div class="hero-trust">
-              <div><b>已有系统可迁移</b><small>按接入说明完成切换</small></div>
+              <div><b>接口简单清晰</b><small>按接口文档完成接入</small></div>
               <div><b>到账结果可查</b><small>每笔订单都有处理记录</small></div>
               <div><b>团队按职责协作</b><small>老板、财务和开发各司其职</small></div>
             </div>
@@ -188,7 +188,7 @@ function closeMobile() {
                 <span class="dev-doc-arrow">↗</span>
               </router-link>
             </div>
-            <div v-else class="dev-docs-loading">正在加载接入文档…</div>
+            <div v-else class="dev-docs-loading">正在加载接口文档…</div>
             <div class="dev-docs-foot"><span>按示例完成接入</span><router-link to="/docs/api">打开接口文档 →</router-link></div>
           </div>
         </div>

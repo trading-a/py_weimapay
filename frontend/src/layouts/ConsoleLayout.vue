@@ -163,7 +163,7 @@ onMounted(async () => {
       <header class="topbar">
         <div class="top-left"><button class="icon-btn mobile-menu" @click="sidebarOpen = true"><Fold /></button><div><span class="top-eyebrow">{{ auth.me?.platform_admin_entry && !hasMerchant ? '平台管理' : '商户控制台' }}</span><h2>{{ pageTitle }}</h2></div><AppScopePicker v-if="route.meta.appScope && hasMerchant" /></div>
         <div class="top-right">
-          <a href="/docs" target="_blank" rel="noopener" class="top-link">接入文档</a>
+          <a href="/docs" target="_blank" rel="noopener" class="top-link">接口文档</a>
           <a href="/downloads" target="_blank" rel="noopener" class="top-link">工具下载</a>
           <router-link to="/" class="top-link">官网</router-link>
           <span class="top-divider"></span>

@@ -58,7 +58,7 @@ const scope = useScopedLoader(load)
       </div>
       <div class="data-table-wrap">
         <table class="data-table" v-loading="loading">
-          <thead><tr><th>支付单 / 商户订单</th><th>应用与方式</th><th>金额</th><th>已退</th><th>状态</th><th>创建时间</th><th></th></tr></thead>
+          <thead><tr><th>支付单 / 商户订单</th><th>应用与渠道</th><th>金额</th><th>已退</th><th>状态</th><th>创建时间</th><th></th></tr></thead>
           <tbody>
             <tr v-for="p in items" :key="p.id" class="clickable" @click="go(p.id)">
               <td><b class="mono" style="font-size:12px">{{ p.order_no }}</b><span class="cell-sub">{{ p.merchant_order_no }}</span></td>
