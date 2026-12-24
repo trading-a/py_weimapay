@@ -202,8 +202,16 @@ onBeforeUnmount(clearPreview)
       </div>
       <div class="qr-grid" v-loading="loading">
         <article v-for="qr in items" :key="qr.id" class="qr-card">
-          <div class="qr-image-wrap" :class="{ off: qr.status !== 'active' }">
-            <img :src="qr.image_url" :alt="qr.name" />
+          <div class="qr-image-wrap" :class="{ off: qr.status !== 'active' }" title="点击图片放大查看">
+            <el-image
+              class="qr-preview"
+              :src="qr.image_url"
+              :alt="qr.name"
+              fit="contain"
+              :preview-src-list="[qr.image_url]"
+              preview-teleported
+              hide-on-click-modal
+            />
             <span class="qr-status" :class="qr.status">{{ qr.status === 'active' ? '启用中' : '已停用' }}</span>
           </div>
           <div class="qr-body">
@@ -267,8 +275,9 @@ onBeforeUnmount(clearPreview)
 .qr-card { display:flex; flex-direction:column; background:#fbfaf4; border:1px solid var(--line); border-radius:15px; overflow:hidden; transition:transform .18s, box-shadow .18s; }
 .qr-card:hover { transform:translateY(-2px); box-shadow:0 14px 28px rgba(36,48,38,.08); }
 .qr-image-wrap { height:190px; position:relative; background:repeating-conic-gradient(#f1f0e8 0% 25%, #faf9f4 0% 50%) 50% / 18px 18px; display:grid; place-items:center; border-bottom:1px solid var(--line); }
-.qr-image-wrap img { width:150px; height:150px; object-fit:contain; background:#fff; padding:8px; border-radius:10px; box-shadow:0 6px 16px rgba(30,50,35,.08); transition:filter .2s; }
-.qr-image-wrap.off img { filter:grayscale(.75); opacity:.55; }
+.qr-preview { width:150px; height:150px; background:#fff; padding:8px; border-radius:10px; box-shadow:0 6px 16px rgba(30,50,35,.08); cursor:zoom-in; transition:filter .2s; }
+.qr-preview :deep(img) { width:100%; height:100%; object-fit:contain; }
+.qr-image-wrap.off .qr-preview { filter:grayscale(.75); opacity:.55; }
 .qr-status { position:absolute; top:11px; right:11px; border-radius:99px; padding:4px 9px; background:#e5f0e6; color:#1c6a4b; font-size:10px; font-weight:650; }
 .qr-status.disabled { background:#e9e9e2; color:#727d74; }
 .qr-body { padding:16px 17px 14px; flex:1; display:flex; flex-direction:column; }
