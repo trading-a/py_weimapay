@@ -36,24 +36,18 @@ ACTIVE_PAYMENT_STATUSES = {
 }
 PAYABLE_STATUSES = ACTIVE_PAYMENT_STATUSES | {"expired"}
 SUCCESS_EVENT = "payment.succeeded"
-REFUND_SUCCESS_EVENT = "refund.succeeded"
-REFUND_FAILED_EVENT = "refund.failed"
 
 
 def snapshot_of(publication: AppPublication) -> dict:
     return json.loads(publication.snapshot)
 
 
-def get_publication_by_legacy_mid(db: Session, mid: str) -> AppPublication | None:
-    return db.scalar(select(AppPublication).where(AppPublication.legacy_mid == str(mid)))
+def get_publication_by_mid(db: Session, mid: str) -> AppPublication | None:
+    return db.scalar(select(AppPublication).where(AppPublication.mid == str(mid)))
 
 
 def get_publication_by_app_id(db: Session, app_public_id: str) -> AppPublication | None:
     return db.scalar(select(AppPublication).where(AppPublication.app_public_id == app_public_id))
-
-
-def get_publication_by_v2_key(db: Session, key_id: str) -> AppPublication | None:
-    return db.scalar(select(AppPublication).where(AppPublication.v2_key_id == key_id))
 
 
 def assert_payable(publication: AppPublication) -> None:
@@ -111,9 +105,8 @@ def create_payment(
     amount: int,
     currency: str,
     description: str,
-    api_mode: str,
     channel: str | None = None,
-    legacy_type: int | None = None,
+    channel_type: int | None = None,
     param: str = "",
     notify_url: str = "",
     return_url: str = "",
@@ -133,8 +126,8 @@ def create_payment(
         allowed = [c for c in channels if c["code"] == channel]
         if not allowed:
             raise conflict("该支付方式不可用", "CHANNEL_UNAVAILABLE")
-    elif legacy_type is not None:
-        if not any(int(c.get("legacy_type") or 0) == legacy_type for c in channels):
+    elif channel_type is not None:
+        if not any(int(c.get("channel_type") or 0) == channel_type for c in channels):
             raise conflict("该支付方式不可用", "CHANNEL_UNAVAILABLE")
     elif not channels:
         raise conflict("商户未配置可用支付渠道", "CHANNEL_UNAVAILABLE")
@@ -150,9 +143,7 @@ def create_payment(
     notify_url = validate_callback_url(notify_url or snap.get("default_notify_url", ""), domains)
     return_url = validate_callback_url(return_url or snap.get("default_return_url", ""), domains)
     if expires_in is None:
-        expires_in = int(snap.get("legacy_timeout_minutes", 5)) * 60
-        if api_mode == "v2":
-            expires_in = 900
+        expires_in = int(snap.get("timeout_minutes", 5)) * 60
     if expires_in < 60 or expires_in > 86400:
         raise bad_request("支付有效期必须在 60 到 86400 秒之间")
     now = now_utc()
@@ -169,8 +160,7 @@ def create_payment(
         currency=currency,
         status="pending",
         channel=channel,
-        legacy_type=legacy_type,
-        api_mode=api_mode,
+        channel_type=channel_type,
         notify_url=notify_url,
         return_url=return_url,
         extra_data=extra_data,
@@ -229,7 +219,7 @@ def pay_url(payment: Payment) -> str:
     )
 
 
-def legacy_state(payment: Payment) -> int:
+def interface_state(payment: Payment) -> int:
     if payment.status == "succeeded":
         return 1 if payment.notify_acknowledged else 2
     if payment.status in {"failed", "canceled", "expired"}:
@@ -237,22 +227,22 @@ def legacy_state(payment: Payment) -> int:
     return 0
 
 
-def legacy_fields(payment: Payment, publication: AppPublication) -> dict:
+def payment_fields(payment: Payment, publication: AppPublication) -> dict:
     return {
         "payId": payment.merchant_order_no,
         "orderId": payment.order_no,
-        "payType": payment.legacy_type or 0,
+        "payType": payment.channel_type or 0,
         "price": amount_text(payment.amount),
         "reallyPrice": amount_text(payment.amount),
         "payUrl": pay_url(payment),
         "isAuto": 0,
-        "state": legacy_state(payment),
-        "timeOut": int(snapshot_of(publication).get("legacy_timeout_minutes", 5)),
+        "state": interface_state(payment),
+        "timeOut": int(snapshot_of(publication).get("timeout_minutes", 5)),
         "date": int(calendar.timegm(payment.created_at.timetuple())),
     }
 
 
-def legacy_sign(params: dict, key: str) -> str:
+def sign_params(params: dict, key: str) -> str:
     raw = (
         str(params.get("mid", ""))
         + str(params.get("payId", ""))
@@ -272,40 +262,41 @@ def _append_query(url: str, params: dict) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
 
-def legacy_callback_params(
+def callback_params(
     payment: Payment, publication: AppPublication, key: str
 ) -> dict[str, str]:
     price = amount_text(payment.amount)
     params = {
-        "mid": str(publication.legacy_mid or ""),
+        "mid": str(publication.mid or ""),
         "payId": payment.merchant_order_no,
         "param": payment.param,
-        "type": str(payment.legacy_type or ""),
+        "type": str(payment.channel_type or ""),
         "price": price,
         "reallyPrice": price,
     }
-    params["sign"] = legacy_sign(params, key)
+    params["sign"] = sign_params(params, key)
     return params
 
 
-def legacy_callback_url(
+def callback_url(
     payment: Payment, publication: AppPublication, key: str
 ) -> str:
     if not payment.notify_url:
         return ""
-    return _append_query(payment.notify_url, legacy_callback_params(payment, publication, key))
+    return _append_query(payment.notify_url, callback_params(payment, publication, key))
 
 
-def legacy_return_url(
+def signed_return_url(
     payment: Payment, publication: AppPublication, key: str
 ) -> str:
     if not payment.return_url:
         return ""
-    return _append_query(payment.return_url, legacy_callback_params(payment, publication, key))
+    return _append_query(payment.return_url, callback_params(payment, publication, key))
 
 
-def serialize_payment(payment: Payment, *, mode: str = "console") -> dict:
-    common = {
+def serialize_payment(payment: Payment) -> dict:
+    return {
+        "id": payment.id,
         "payment_id": payment.public_id,
         "order_no": payment.order_no,
         "merchant_order_no": payment.merchant_order_no,
@@ -314,8 +305,7 @@ def serialize_payment(payment: Payment, *, mode: str = "console") -> dict:
         "currency": payment.currency,
         "status": payment.status,
         "channel": payment.channel,
-        "legacy_type": payment.legacy_type,
-        "api_mode": payment.api_mode,
+        "channel_type": payment.channel_type,
         "fee_amount": payment.fee_amount,
         "refunded_amount": payment.refunded_amount,
         "refund_pending_amount": payment.refund_pending_amount,
@@ -325,19 +315,8 @@ def serialize_payment(payment: Payment, *, mode: str = "console") -> dict:
         "expires_at": iso_utc(payment.expires_at),
         "paid_at": iso_utc(payment.paid_at),
         "finalized_at": iso_utc(payment.finalized_at),
-    }
-    if mode == "console":
-        return {
-            "id": payment.id,
-            **common,
-            "merchant_id": payment.merchant_id,
-            "app_id": payment.app_public_id,
-        }
-    return {
-        **common,
-        "channel": payment.channel,
-        "checkout_url": pay_url(payment) if payment.status in PAYABLE_STATUSES else None,
-        "metadata": json.loads(payment.extra_data) if payment.extra_data else {},
+        "merchant_id": payment.merchant_id,
+        "app_id": payment.app_public_id,
     }
 
 
@@ -382,7 +361,7 @@ def select_channel(
     publication: AppPublication,
     *,
     channel_code: str | None = None,
-    legacy_type: int | None = None,
+    channel_type: int | None = None,
 ) -> dict:
     channels = snapshot_of(publication).get("channels", [])
     if channel_code:
@@ -390,9 +369,9 @@ def select_channel(
             if item["code"] == channel_code:
                 return item
         raise conflict("该支付方式不可用", "CHANNEL_UNAVAILABLE")
-    if legacy_type is not None:
+    if channel_type is not None:
         for item in channels:
-            if int(item.get("legacy_type") or 0) == legacy_type:
+            if int(item.get("channel_type") or 0) == channel_type:
                 return item
         raise conflict("该支付方式不可用", "CHANNEL_UNAVAILABLE")
     if not channels:
@@ -406,7 +385,7 @@ def start_attempt(
     publication: AppPublication,
     *,
     channel_code: str | None = None,
-    legacy_type: int | None = None,
+    channel_type: int | None = None,
 ) -> PaymentAttempt:
     db.refresh(payment)
     existing = get_active_attempt(db, payment)
@@ -423,7 +402,7 @@ def start_attempt(
         db.flush()
         raise conflict("支付单已过期", "PAYMENT_EXPIRED")
     channel = select_channel(
-        publication, channel_code=channel_code, legacy_type=legacy_type
+        publication, channel_code=channel_code, channel_type=channel_type
     )
     provider = get_provider(channel["provider"])
     if get_settings().production and channel["provider"] == "test":
@@ -486,57 +465,22 @@ def enqueue_payment_notification(
         return None
     snap = snapshot_of(publication)
     now = now_utc()
-    if payment.api_mode == "legacy":
-        key = decrypt_secret(snap.get("legacy_key_enc"))
-        url = legacy_callback_url(payment, publication, key)
-        job = NotificationJob(
-            event_id=event_id,
-            event_type=SUCCESS_EVENT,
-            mode="legacy",
-            payment_id=payment.id,
-            merchant_id=payment.merchant_id,
-            app_id=payment.app_id,
-            request_url=url,
-            request_body="",
-            status="pending",
-            attempts=0,
-            next_attempt_at=now,
-            created_at=now,
-            updated_at=now,
-        )
-    else:
-        body = {
-            "id": event_id,
-            "type": SUCCESS_EVENT,
-            "version": "1",
-            "created_at": iso_utc(now),
-            "data": {
-                "payment_id": payment.public_id,
-                "merchant_order_no": payment.merchant_order_no,
-                "status": "succeeded",
-                "amount": payment.amount,
-                "currency": payment.currency,
-                "channel": payment.channel,
-                "paid_at": iso_utc(payment.paid_at),
-                "fee_amount": payment.fee_amount,
-                "metadata": json.loads(payment.extra_data) if payment.extra_data else {},
-            },
-        }
-        job = NotificationJob(
-            event_id=event_id,
-            event_type=SUCCESS_EVENT,
-            mode="v2",
-            payment_id=payment.id,
-            merchant_id=payment.merchant_id,
-            app_id=payment.app_id,
-            request_url=payment.notify_url,
-            request_body=json.dumps(body, ensure_ascii=False),
-            status="pending",
-            attempts=0,
-            next_attempt_at=now,
-            created_at=now,
-            updated_at=now,
-        )
+    key = decrypt_secret(snap.get("key_enc"))
+    url = callback_url(payment, publication, key)
+    job = NotificationJob(
+        event_id=event_id,
+        event_type=SUCCESS_EVENT,
+        payment_id=payment.id,
+        merchant_id=payment.merchant_id,
+        app_id=payment.app_id,
+        request_url=url,
+        request_body="",
+        status="pending",
+        attempts=0,
+        next_attempt_at=now,
+        created_at=now,
+        updated_at=now,
+    )
     db.add(job)
     return job
 
@@ -700,52 +644,6 @@ def expire_due_payments(db: Session, *, limit: int = 50) -> int:
     return count
 
 
-def _enqueue_refund_notification(
-    db: Session, payment: Payment, refund: Refund, publication: AppPublication
-) -> None:
-    if payment.api_mode != "v2" or not payment.notify_url:
-        return
-    event_type = REFUND_SUCCESS_EVENT if refund.status == "succeeded" else REFUND_FAILED_EVENT
-    event_id = new_token("evt_", 12)
-    now = now_utc()
-    data = {
-        "refund_id": refund.public_id,
-        "payment_id": payment.public_id,
-        "merchant_refund_no": refund.merchant_refund_no,
-        "status": refund.status,
-        "amount": refund.amount,
-        "currency": refund.currency,
-        "completed_at": iso_utc(refund.completed_at),
-    }
-    if refund.failure_reason:
-        data["failure_reason"] = refund.failure_reason
-    body = {
-        "id": event_id,
-        "type": event_type,
-        "version": "1",
-        "created_at": iso_utc(now),
-        "data": data,
-    }
-    db.add(
-        NotificationJob(
-            event_id=event_id,
-            event_type=event_type,
-            mode="v2",
-            payment_id=payment.id,
-            refund_id=refund.id,
-            merchant_id=payment.merchant_id,
-            app_id=payment.app_id,
-            request_url=payment.notify_url,
-            request_body=json.dumps(body, ensure_ascii=False),
-            status="pending",
-            attempts=0,
-            next_attempt_at=now,
-            created_at=now,
-            updated_at=now,
-        )
-    )
-
-
 def get_refund(db: Session, refund_id: str) -> Refund:
     refund = db.scalar(select(Refund).where(Refund.public_id == refund_id))
     if refund is None:
@@ -859,8 +757,5 @@ def complete_refund(
         refund.failure_reason = (failure_reason or "渠道退款失败")[:300]
     refund.completed_at = now
     refund.updated_at = now
-    publication = db.get(AppPublication, payment.app_id)
-    if publication is not None:
-        _enqueue_refund_notification(db, payment, refund, publication)
     db.flush()
     return refund

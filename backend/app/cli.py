@@ -19,9 +19,6 @@ def worker_loop(once: bool = False) -> None:
     while True:
         db = SessionLocal()
         try:
-            from app.gateway.auth import cleanup_nonces
-
-            cleanup_nonces(db)
             expired = expire_due_payments(db)
             db.commit()
             processed = run_worker_once(db)
@@ -92,7 +89,7 @@ def assign_unowned_qrcodes(
     *,
     apply: bool = False,
 ) -> int:
-    """List or explicitly assign legacy QR codes that have no app yet."""
+    """List or explicitly assign QR codes that have no app yet."""
     from sqlalchemy import func, select
 
     from app.models import QrCode

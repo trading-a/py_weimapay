@@ -180,14 +180,12 @@ def _job_view(
         "id": job.id,
         "event_id": job.event_id,
         "event_type": job.event_type,
-        "mode": job.mode,
         "merchant_id": job.merchant_id,
         "merchant_name": merchant.name if merchant else "未知商户",
         "app_id": job.app_id,
         "app_public_id": app.public_id if app else None,
         "app_name": app.name if app else "未知应用",
         "payment_id": job.payment_id,
-        "refund_id": job.refund_id,
         "payment_public_id": payment.public_id if payment else None,
         "order_no": payment.order_no if payment else None,
         "merchant_order_no": payment.merchant_order_no if payment else None,
@@ -243,7 +241,7 @@ def _app_push_view(log: AppPushLog, db: Session) -> dict:
         "id": log.id,
         "created_at": iso_utc(log.created_at),
         "mid": log.mid,
-        "legacy_type": log.legacy_type,
+        "channel_type": log.channel_type,
         "price_text": log.price_text,
         "timestamp_text": log.timestamp_text,
         "outcome": log.outcome,
@@ -277,7 +275,7 @@ def _channel_view(channel: ChannelAccount) -> dict:
         "id": channel.id,
         "code": channel.code,
         "display_name": channel.display_name,
-        "legacy_type": channel.legacy_type,
+        "channel_type": channel.channel_type,
         "provider": channel.provider,
         "test_provider": channel.provider == "test",
         "enabled": channel.enabled,
@@ -599,7 +597,7 @@ def apps(
             or_(
                 MerchantApp.name.like(term),
                 MerchantApp.public_id.like(term),
-                MerchantApp.legacy_mid.like(term),
+                MerchantApp.mid.like(term),
             )
         )
     total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
@@ -614,16 +612,14 @@ def apps(
             "merchant_name": names.get(row.merchant_id, "未知商户"),
             "name": row.name,
             "status": row.status,
-            "legacy_mid": row.legacy_mid,
-            "legacy_key_set": bool(row.legacy_key_enc),
-            "v2_key_id": row.v2_key_id,
-            "v2_secret_set": bool(row.v2_secret_enc),
+            "mid": row.mid,
+            "key_set": bool(row.key_enc),
             "allowed_channels": [c for c in (row.allowed_channels or "").split(",") if c],
             "available_channels": [
                 {"code": c.code, "display_name": c.display_name, "enabled": c.enabled} for c in channels
             ],
             "fee_bps": row.fee_bps,
-            "legacy_timeout_minutes": row.legacy_timeout_minutes,
+            "timeout_minutes": row.timeout_minutes,
             "default_notify_url": row.default_notify_url,
             "updated_at": iso_utc(row.updated_at),
         }
@@ -805,7 +801,6 @@ def notifications(
     app_id: int | None = None,
     app_public_id: str | None = None,
     event_type: str | None = None,
-    mode: str | None = None,
     keyword: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -824,8 +819,6 @@ def notifications(
         stmt = stmt.where(NotificationJob.app_id == app.id)
     if event_type:
         stmt = stmt.where(NotificationJob.event_type == event_type.strip())
-    if mode:
-        stmt = stmt.where(NotificationJob.mode == mode.strip())
     if keyword and keyword.strip():
         like = f"%{keyword.strip()}%"
         payment_ids = select(Payment.id).where(
@@ -912,7 +905,6 @@ def notification_detail(
             "public_id": payment.public_id,
             "order_no": payment.order_no,
             "merchant_order_no": payment.merchant_order_no,
-            "api_mode": payment.api_mode,
             "amount": payment.amount,
             "currency": payment.currency,
             "status": payment.status,
@@ -925,9 +917,9 @@ def notification_detail(
     data["merchant"] = {"id": merchant.id, "name": merchant.name} if merchant else None
     data["app"] = {"id": app.id, "name": app.name} if app else None
     data["current_request"] = {
-        "method": "GET" if job.mode == "legacy" else "POST",
+        "method": "GET",
         "url": redact_notification_url(job.request_url),
-        "request_body": job.request_body,
+        "request_body": "",
     }
     data["attempt_count"] = job.attempts
     data["attempts"] = [_attempt_view(item) for item in attempts]
@@ -1093,8 +1085,7 @@ def app_push_detail(
             "amount": payment.amount,
             "currency": payment.currency,
             "status": payment.status,
-            "legacy_type": payment.legacy_type,
-            "api_mode": payment.api_mode,
+            "channel_type": payment.channel_type,
             "notify_url": redact_notification_url(payment.notify_url),
             "notify_acknowledged": payment.notify_acknowledged,
             "paid_at": iso_utc(payment.paid_at),

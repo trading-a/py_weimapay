@@ -35,10 +35,10 @@ def test_monitor_config_returns_matching_qr_and_string_with_audit(management, da
     response = management.get(f"/api/console/apps/{data['app_id']}/monitor-config")
     assert response.status_code == 200, response.text
     body = response.json()
-    expected = f"192.0.2.10:8001/{data['legacy_key']}/{data['legacy_mid']}"
+    expected = f"192.0.2.10:8001/{data['key']}/{data['mid']}"
     assert body["gateway_host"] == "192.0.2.10:8001"
     assert body["config_string"] == expected
-    assert body["legacy_mid"] == data["legacy_mid"]
+    assert body["mid"] == data["mid"]
     assert body["qr_data_url"].startswith("data:image/png;base64,")
     image_bytes = base64.b64decode(body["qr_data_url"].split(",", 1)[1])
     image = Image.open(io.BytesIO(image_bytes))
@@ -55,7 +55,7 @@ def test_monitor_config_returns_matching_qr_and_string_with_audit(management, da
         )
         assert audit is not None
         assert audit.target_id == data["app_public_id"]
-        assert data["legacy_key"] not in (audit.detail or "")
+        assert data["key"] not in (audit.detail or "")
     finally:
         db.close()
 
@@ -127,16 +127,16 @@ def test_monitor_config_rejects_unusable_gateway_address(management, data, monke
         assert expected_message in response.json()["message"]
 
 
-def test_monitor_config_requires_legacy_credentials(management, data, monkeypatch):
+def test_monitor_config_requires_credentials(management, data, monkeypatch):
     monkeypatch.setattr(get_settings(), "gateway_public_url", "http://192.0.2.10:8001")
     login(management, data["merchant_email"], data["merchant_password"])
     db = SessionLocal()
     try:
         app = db.get(MerchantApp, data["app_id"])
-        app.legacy_key_enc = None
+        app.key_enc = None
         db.commit()
     finally:
         db.close()
     response = management.get(f"/api/console/apps/{data['app_id']}/monitor-config")
     assert response.status_code == 409
-    assert "旧版接入号和通信密钥" in response.json()["message"]
+    assert "接入号和通信密钥" in response.json()["message"]

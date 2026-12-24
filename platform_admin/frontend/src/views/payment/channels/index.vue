@@ -6,7 +6,7 @@
       <el-card v-for="c in rows" :key="c.id" shadow="never">
         <div class="channel-head"><b>{{ c.display_name }}</b><el-tag :type="c.enabled ? 'success' : 'info'">{{ c.enabled ? '已启用' : '已停用' }}</el-tag></div>
         <code>{{ c.code }}</code>
-        <div class="meta"><span>旧接口类型</span><b>{{ c.legacy_type || '—' }}</b></div>
+        <div class="meta"><span>渠道类型</span><b>{{ c.channel_type || '—' }}</b></div>
         <div class="meta"><span>适配器</span><b>{{ c.test_provider ? 'TestProvider（测试）' : c.provider }}</b></div>
         <div class="meta"><span>渠道费率</span><b>{{ c.fee_bps }} bps</b></div>
         <el-button :type="c.enabled ? 'default' : 'primary'" style="margin-top: 14px; width: 100%" @click="toggle(c)">{{ c.enabled ? '停用渠道' : '启用渠道' }}</el-button>

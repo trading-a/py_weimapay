@@ -30,9 +30,9 @@ const credentials = ref<any>(null)
 const credentialsApp = ref<any>(null)
 const canManage = computed(() => auth.can('merchant:apps:manage'))
 const defaults = () => ({
-  name: '', legacy_mid: '', legacy_key: '', default_notify_url: '', default_return_url: '',
-  allowed_domains: '', allowed_query_ips: '', allowed_channels: [] as string[], fee_bps: 38,
-  legacy_timeout_minutes: 5, status: 'active',
+  name: '', mid: '', key: '', default_notify_url: '', default_return_url: '',
+  allowed_domains: '', allowed_query_ips: '', allowed_channels: [] as string[], fee_percent: 0.38,
+  timeout_minutes: 5, status: 'active',
 })
 const form = reactive(defaults())
 
@@ -52,32 +52,36 @@ function openCreate() {
 }
 function openEdit(app: any) {
   Object.assign(form, {
-    name: app.name, legacy_mid: app.legacy_mid || '', legacy_key: '',
+    name: app.name, mid: app.mid || '', key: '',
     default_notify_url: app.default_notify_url || '', default_return_url: app.default_return_url || '',
     allowed_domains: (app.allowed_domains || []).join('\n'), allowed_query_ips: (app.allowed_query_ips || []).join('\n'),
-    allowed_channels: [...(app.allowed_channels || [])], fee_bps: app.fee_bps, legacy_timeout_minutes: app.legacy_timeout_minutes, status: app.status,
+    allowed_channels: [...(app.allowed_channels || [])], fee_percent: app.fee_bps / 100, timeout_minutes: app.timeout_minutes, status: app.status,
   })
   editingId.value = app.id
   dialogOpen.value = true
 }
 async function save() {
   if (!form.name.trim()) { ElMessage.warning('请填写应用名称'); return }
+  if (!/^\d+(\.\d{1,2})?$/.test(String(form.fee_percent)) || Number(form.fee_percent) < 0 || Number(form.fee_percent) > 50) {
+    ElMessage.warning('收款费率需在 0% 到 50% 之间，最多保留两位小数'); return
+  }
+  const feeBps = Math.round(Number(form.fee_percent) * 100)
   saving.value = true
   try {
     const payload: any = {
-      name: form.name, legacy_mid: form.legacy_mid, default_notify_url: form.default_notify_url,
+      name: form.name, mid: form.mid, default_notify_url: form.default_notify_url,
       default_return_url: form.default_return_url, allowed_domains: form.allowed_domains,
       allowed_query_ips: form.allowed_query_ips, allowed_channels: form.allowed_channels,
-      fee_bps: Number(form.fee_bps), legacy_timeout_minutes: Number(form.legacy_timeout_minutes), status: form.status,
+      fee_bps: feeBps, timeout_minutes: Number(form.timeout_minutes), status: form.status,
     }
-    if (form.legacy_key) payload.legacy_key = form.legacy_key
+    if (form.key) payload.key = form.key
     let res: any
     if (editingId.value) res = await http.patch(`/console/apps/${editingId.value}`, payload)
     else res = await http.post('/console/apps', payload)
     dialogOpen.value = false
-    secrets.value = { ...(res.secrets || {}), legacy_mid: res.app.legacy_mid, v2_key_id: res.app.v2_key_id, isNew: !editingId.value }
-    if (secrets.value.legacy_key || secrets.value.v2_secret) { secretsOpen.value = true; await auth.fetchMe() }
-    ElMessage.success(editingId.value ? '应用配置已保存并发布' : '应用创建成功')
+    secrets.value = { ...(res.secrets || {}), mid: res.app.mid, isNew: !editingId.value }
+    if (secrets.value.key) { secretsOpen.value = true; await auth.fetchMe() }
+    ElMessage.success(editingId.value ? '应用配置已保存' : '应用创建成功')
     await load()
   } catch (e) { ElMessage.error((e as Error).message) } finally { saving.value = false }
 }
@@ -117,39 +121,19 @@ async function loadCredentials() {
     credentialsLoading.value = false
   }
 }
-async function rotateLegacySecret() {
+async function rotateSecret() {
   if (!credentialsApp.value) return
   try {
     await ElMessageBox.confirm(
-      '轮换后旧版接口签名和当前监控端配置中的旧密钥立即失效。商户服务端和监控端都需要改用新密钥。确认继续？',
-      '轮换旧版通信密钥',
+      '轮换后接口签名和当前监控端配置中的旧密钥立即失效。你的技术开发和监控端都需要改用新密钥。确认继续？',
+      '轮换通信密钥',
       { type: 'warning', confirmButtonText: '确认轮换', cancelButtonText: '取消' },
     )
-    credentialsRotating.value = 'legacy'
-    const res = await http.post(`/console/apps/${credentialsApp.value.id}/rotate-legacy-secret`) as any
+    credentialsRotating.value = 'key'
+    const res = await http.post(`/console/apps/${credentialsApp.value.id}/rotate-secret`) as any
     credentialsApp.value = res.app
-    credentials.value = { ...credentials.value, app: res.app, legacy_key: res.legacy_key, legacy_mid: res.app.legacy_mid }
-    ElMessage.success('旧版通信密钥已轮换，请重新获取监控端配置')
-    await load()
-  } catch (e) {
-    if (e !== 'cancel' && e !== 'close') ElMessage.error((e as Error).message)
-  } finally {
-    credentialsRotating.value = ''
-  }
-}
-async function rotateV2Secret() {
-  if (!credentialsApp.value) return
-  try {
-    await ElMessageBox.confirm(
-      '轮换后使用旧 V1 密钥的接口请求和 Webhook 验签立即失效。商户服务端需要同步更新 Key ID 和密钥。确认继续？',
-      '轮换 V1 密钥',
-      { type: 'warning', confirmButtonText: '确认轮换', cancelButtonText: '取消' },
-    )
-    credentialsRotating.value = 'v2'
-    const res = await http.post(`/console/apps/${credentialsApp.value.id}/rotate-v2-secret`) as any
-    credentialsApp.value = res.app
-    credentials.value = { ...credentials.value, app: res.app, v2_key_id: res.key_id, v2_secret: res.secret }
-    ElMessage.success('V1 密钥已轮换')
+    credentials.value = { ...credentials.value, app: res.app, key: res.key, mid: res.app.mid }
+    ElMessage.success('通信密钥已轮换，请重新获取监控端配置')
     await load()
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error((e as Error).message)
@@ -161,8 +145,8 @@ async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); ElMessage.success('已复制') } catch { ElMessage.warning('浏览器未允许自动复制，请手动选择') }
 }
 async function openMonitorConfig(app: any) {
-  if (!app.legacy_key_set) {
-    ElMessage.warning('请先为应用配置旧版通信密钥')
+  if (!app.key_set) {
+    ElMessage.warning('请先为应用配置通信密钥')
     return
   }
   monitorOpen.value = true
@@ -196,34 +180,33 @@ onMounted(load)
 <template>
   <div>
     <div class="page-head">
-      <div><span class="eyebrow">Applications & credentials</span><h1>应用管理</h1><p>应用是一个商户下的独立接入身份，拥有自己的旧版接入号、接口密钥、回调域名和允许使用的渠道。保存后会立即发布给网关；商户审核通过且尚无应用时，系统会自动创建“默认收款应用”。</p></div>
+      <div><span class="eyebrow">Applications & credentials</span><h1>应用管理</h1><p>一个应用对应一个网站、小程序或业务场景，分别管理收款渠道、接入密钥和到账通知地址。审核通过且尚无应用时，系统会自动创建一个“默认收款应用”。</p></div>
       <div class="actions apps-actions">
-        <a href="/docs/legacy-api" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">旧版接口文档 ↗</a>
-        <a href="/docs/api-v1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">V1 接口文档 ↗</a>
+        <a href="/docs/api" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">接口文档 ↗</a>
         <button v-if="canManage" class="btn btn-primary btn-sm" @click="openCreate">＋ 新增应用</button>
       </div>
     </div>
-    <div class="callout info" style="margin-bottom:16px"><span>i</span><div><strong>接入文档：</strong>接入号、密钥、回调和监控端的配置方式见 <a href="/docs/legacy-api" target="_blank" rel="noopener">旧版接口文档</a>，新接入也可查看 <a href="/docs/api-v1" target="_blank" rel="noopener">V1 接口文档</a>。监控端文件在 <a href="/downloads" target="_blank" rel="noopener">下载中心</a>；应用凭据可在具备管理权限时通过“密钥管理”随时查看和轮换，并记录审计。</div></div>
+    <div class="callout info" style="margin-bottom:16px"><span>i</span><div><strong>接入说明：</strong>请查看 <a href="/docs/api" target="_blank" rel="noopener">接口文档</a>，监控端文件在 <a href="/downloads" target="_blank" rel="noopener">工具下载</a>中。应用密钥可在具备管理权限时通过“密钥管理”随时查看和轮换，每次操作都会留下记录。</div></div>
     <section class="panel">
-      <div class="panel-head"><div><h3>{{ auth.merchant?.name }} 的应用</h3><p>{{ items.length }} 个接入身份</p></div></div>
+      <div class="panel-head"><div><h3>{{ auth.merchant?.name }} 的应用</h3><p>{{ items.length }} 个收款应用</p></div></div>
       <div class="data-table-wrap"><table class="data-table" v-loading="loading">
-        <thead><tr><th>应用</th><th>旧版接入号</th><th>可用渠道</th><th>费率 / 超时</th><th>状态</th><th>更新时间</th><th></th></tr></thead>
+        <thead><tr><th>应用</th><th>接入号</th><th>可用渠道</th><th>费率 / 超时</th><th>状态</th><th>更新时间</th><th></th></tr></thead>
         <tbody>
           <tr v-for="app in items" :key="app.id">
             <td><b>{{ app.name }}</b><span class="cell-sub">{{ app.public_id }}</span></td>
-            <td><b class="mono" style="font-size:12px">{{ app.legacy_mid || '未设置' }}</b><span class="cell-sub">{{ app.legacy_key_set ? '通信密钥已配置' : '未配置密钥' }}</span></td>
-            <td>{{ channelsOf(app) }}<span class="cell-sub">{{ app.default_notify_url ? '已登记默认回调' : '未登记回调地址' }}</span></td>
-            <td>{{ (app.fee_bps / 100).toFixed(2) }}%<span class="cell-sub">{{ app.legacy_timeout_minutes }} 分钟超时</span></td>
+            <td><b class="mono" style="font-size:12px">{{ app.mid || '未设置' }}</b><span class="cell-sub">{{ app.key_set ? '通信密钥已配置' : '未配置密钥' }}</span></td>
+            <td>{{ channelsOf(app) }}<span class="cell-sub">{{ app.default_notify_url ? '已登记默认通知' : '未登记通知地址' }}</span></td>
+            <td>{{ (app.fee_bps / 100).toFixed(2) }}%<span class="cell-sub">{{ app.timeout_minutes }} 分钟超时</span></td>
             <td><span class="tag" :class="app.status === 'active' ? 'ok' : 'neutral'">{{ app.status === 'active' ? '已启用' : '已停用' }}</span></td>
             <td class="muted">{{ dt(app.updated_at) }}</td>
             <td class="app-actions">
               <button v-if="auth.can('merchant:payments:read')" class="btn btn-quiet btn-sm" @click="viewBusiness(app)">查看业务</button>
               <button v-if="canManage" class="btn btn-ghost btn-sm" @click="openEdit(app)">配置</button>
               <button v-if="canManage" class="btn btn-ghost btn-sm" @click="openCredentials(app)">密钥管理</button>
-              <button v-if="canManage" class="btn btn-ghost btn-sm" :disabled="!app.legacy_key_set" :title="app.legacy_key_set ? '查看监控端二维码和配置字符串' : '请先配置旧版通信密钥'" @click="openMonitorConfig(app)">监控端配置</button>
+              <button v-if="canManage" class="btn btn-ghost btn-sm" :disabled="!app.key_set" :title="app.key_set ? '查看监控端二维码和配置字符串' : '请先配置通信密钥'" @click="openMonitorConfig(app)">监控端配置</button>
             </td>
           </tr>
-          <tr v-if="!loading && !items.length"><td colspan="7"><div class="empty"><strong>还没有接入应用</strong>创建一个应用后，它会拥有独立的应用编号和接入凭据。</div></td></tr>
+          <tr v-if="!loading && !items.length"><td colspan="7"><div class="empty"><strong>还没有应用</strong>创建一个应用后，它会拥有独立的应用编号和接入信息。</div></td></tr>
         </tbody>
       </table></div>
     </section>
@@ -232,54 +215,46 @@ onMounted(load)
       <form class="form-grid" @submit.prevent="save">
         <div class="field"><label>应用名称 *</label><input v-model="form.name" class="field-input" maxlength="100" placeholder="例如：主站收款" /></div>
         <div class="field"><label>应用状态</label><select v-model="form.status" class="field-select"><option value="active">启用</option><option value="disabled">停用（阻止新支付）</option></select></div>
-        <div class="field"><label>旧版接入号 mid</label><input v-model="form.legacy_mid" class="field-input" placeholder="留空自动生成" /><div class="hint">现有商户可直接填写原平台的 mid，不需要商户修改代码。</div></div>
-        <div class="field"><label>旧版通信密钥 {{ editingId ? '（留空不修改）' : '' }}</label><input v-model="form.legacy_key" class="field-input" autocomplete="off" placeholder="留空自动生成" /><div class="hint">用于旧版 MD5 签名与回调。请只通过可信渠道填写。</div></div>
-        <div class="field"><label>默认异步通知地址 notifyUrl</label><input v-model="form.default_notify_url" class="field-input" placeholder="https://merchant.example.com/pay/notify" /></div>
+        <div class="form-section-title full">收款设置</div>
+        <div class="field full"><label>允许使用的渠道</label><div class="checkbox-row"><label v-for="c in globalChannels" :key="c.code" class="check-pill"><input v-model="form.allowed_channels" type="checkbox" :value="c.code" />{{ c.display_name }} <span class="muted">{{ c.test_provider ? '测试' : '' }}</span></label><span v-if="!globalChannels.length" class="muted">当前没有已启用的渠道，请先联系平台开通。</span></div></div>
+        <div class="field"><label>收款费率（%）</label><input v-model.number="form.fee_percent" class="field-input" type="number" min="0" max="50" step="0.01" /><div class="hint">按成功收款金额计算，例如填写 0.60 表示 0.60%。</div></div>
+        <div class="field"><label>支付有效期（分钟）</label><input v-model.number="form.timeout_minutes" class="field-input" type="number" min="1" max="1440" /><div class="hint">用于接口返回的支付有效期和订单过期判断。</div></div>
+        <div class="form-section-title full">技术接入</div>
+        <div class="field"><label>接入号 mid</label><input v-model="form.mid" class="field-input" placeholder="留空自动生成" /><div class="hint">可直接填写已有系统的 mid。</div></div>
+        <div class="field"><label>通信密钥 {{ editingId ? '（留空不修改）' : '' }}</label><input v-model="form.key" class="field-input" autocomplete="off" placeholder="留空自动生成" /><div class="hint">仅用于接口签名与通知，请只通过可信渠道填写。</div></div>
+        <div class="field"><label>默认通知地址 notifyUrl</label><input v-model="form.default_notify_url" class="field-input" placeholder="https://merchant.example.com/pay/notify" /></div>
         <div class="field"><label>默认返回地址 returnUrl</label><input v-model="form.default_return_url" class="field-input" placeholder="https://merchant.example.com/pay/result" /></div>
-        <div class="field"><label>允许的回调域名</label><textarea v-model="form.allowed_domains" class="field-input" placeholder="每行一个域名，例如 merchant.example.com"></textarea><div class="hint">不填域名时可由上面的默认地址自动补入；订单临时传入的地址也必须匹配这些域名。</div></div>
-        <div class="field"><label>旧查询接口允许的来源 IP</label><textarea v-model="form.allowed_query_ips" class="field-input" placeholder="每行一个 IP 地址。生产建议填写商户服务器出口 IP"></textarea><div class="hint">旧版 getOrder/checkOrder 无签名，用来源白名单降低订单号被枚举的风险。</div></div>
-        <div class="field full"><label>允许使用的渠道</label><div class="checkbox-row"><label v-for="c in globalChannels" :key="c.code" class="check-pill"><input v-model="form.allowed_channels" type="checkbox" :value="c.code" />{{ c.display_name }} <span class="muted">{{ c.test_provider ? '测试' : '' }}</span></label><span v-if="!globalChannels.length" class="muted">当前没有已启用的渠道，请先由平台管理员启用。</span></div></div>
-        <div class="field"><label>平台费率（基点）</label><input v-model.number="form.fee_bps" class="field-input" type="number" min="0" max="5000" /><div class="hint">100 基点 = 1%。费用按每笔成功支付时的费率快照计算。</div></div>
-        <div class="field"><label>旧版支付有效期（分钟）</label><input v-model.number="form.legacy_timeout_minutes" class="field-input" type="number" min="1" max="1440" /><div class="hint">返回给旧接口的 timeOut，用于旧订单过期与展示。</div></div>
-        <div class="callout info full"><span>i</span><div>保存后，新配置立刻影响之后创建的支付单；已经创建的支付单保留原金额和费率。旧版密钥不要与新的安全接口密钥混用。</div></div>
-        <div class="full form-actions"><button type="button" class="btn btn-ghost" @click="dialogOpen=false">取消</button><button class="btn btn-primary" :disabled="saving">{{ saving ? '正在发布…' : (editingId ? '保存并发布' : '创建应用') }}</button></div>
+        <div class="field"><label>允许的通知/返回域名</label><textarea v-model="form.allowed_domains" class="field-input" placeholder="每行一个域名，例如 merchant.example.com"></textarea><div class="hint">不填域名时可由上面的默认地址自动补入；订单临时传入的地址也必须匹配这些域名。</div></div>
+        <div class="field"><label>查询接口的来源 IP</label><textarea v-model="form.allowed_query_ips" class="field-input" placeholder="每行一个 IP 地址。生产建议填写商户服务器出口 IP"></textarea><div class="hint">查询接口没有签名，建议填写商户服务器的出口 IP 作为来源白名单。</div></div>
+        <div class="callout info full"><span>i</span><div>保存后，新配置对之后创建的订单生效；已经创建的支付单保留原金额和费率。</div></div>
+        <div class="full form-actions"><button type="button" class="btn btn-ghost" @click="dialogOpen=false">取消</button><button class="btn btn-primary" :disabled="saving">{{ saving ? '正在保存…' : (editingId ? '保存' : '创建应用') }}</button></div>
       </form>
     </el-dialog>
 
-    <el-dialog v-model="secretsOpen" title="应用接入凭据" width="560px" :close-on-click-modal="false">
-      <div class="callout info" style="margin-bottom:16px"><span>i</span><div>以下凭据已生效，可随时在“密钥管理”中再次查看和轮换。请只保存在商户的安全配置中，不要写入公开代码或日志。</div></div>
-      <div class="secret-row" v-if="secrets.legacy_mid"><span class="key">旧版接入号 mid</span><b class="mono">{{ secrets.legacy_mid }}</b></div>
-      <div v-if="secrets.legacy_key" class="secret-row"><span class="key">旧版通信密钥</span><b class="mono">{{ secrets.legacy_key }}</b></div>
-      <div v-if="secrets.v2_key_id" class="secret-row"><span class="key">新接口 Key ID</span><b class="mono">{{ secrets.v2_key_id }}</b></div>
-      <div v-if="secrets.v2_secret" class="secret-row"><span class="key">新接口密钥</span><b class="mono">{{ secrets.v2_secret }}</b></div>
-      <div class="secret-box" v-if="secrets.legacy_key">旧版请求签名：md5(mid + payId + param + type + price + legacy_key)</div>
+    <el-dialog v-model="secretsOpen" title="应用接入信息" width="560px" :close-on-click-modal="false">
+      <div class="callout info" style="margin-bottom:16px"><span>i</span><div>以下接入信息已生效，可随时在“密钥管理”中再次查看和轮换。请只保存在安全位置，不要写入公开代码或日志。</div></div>
+      <div class="secret-row" v-if="secrets.mid"><span class="key">接入号 mid</span><b class="mono">{{ secrets.mid }}</b></div>
+      <div v-if="secrets.key" class="secret-row"><span class="key">通信密钥</span><b class="mono">{{ secrets.key }}</b></div>
+      <div class="secret-box" v-if="secrets.key">请求签名：md5(mid + payId + param + type + price + key)</div>
       <template #footer><button class="btn btn-primary" @click="secretsOpen=false">我知道了</button></template>
     </el-dialog>
 
     <el-dialog v-model="credentialsOpen" title="密钥管理" width="650px" destroy-on-close @closed="clearCredentials">
-      <div v-if="credentialsLoading" class="monitor-state">正在读取应用凭据…</div>
+      <div v-if="credentialsLoading" class="monitor-state">正在读取接入信息…</div>
       <div v-else-if="credentialsError" class="callout warn"><span>!</span><div>{{ credentialsError }} <button class="copy-mini" type="button" @click="loadCredentials">重新读取</button></div></div>
       <div v-else-if="credentials" class="credentials-panel">
-        <div class="callout info"><span>i</span><div>应用配置可在“配置”中查看和修改；这里展示当前生效的接入凭据。查看和轮换都需要应用管理权限，并记录审计。</div></div>
+        <div class="callout info"><span>i</span><div>应用配置可在“配置”中查看和修改；这里展示当前生效的接入信息。查看和轮换都需要应用管理权限，每次操作都会留下记录。</div></div>
         <section class="credentials-block">
           <div class="credentials-block-head">
-            <div><b>旧版接口</b><small>旧版签名、回调与监控端配置</small></div>
-            <button class="btn btn-ghost btn-sm" type="button" :disabled="credentialsRotating !== ''" @click="rotateLegacySecret">{{ credentialsRotating === 'legacy' ? '正在轮换…' : '轮换旧版密钥' }}</button>
+            <div><b>接口接入</b><small>请求签名、回调与监控端配置</small></div>
+            <button class="btn btn-ghost btn-sm" type="button" :disabled="credentialsRotating !== ''" @click="rotateSecret">{{ credentialsRotating === 'key' ? '正在轮换…' : '轮换通信密钥' }}</button>
           </div>
-          <div class="secret-row"><span class="key">旧版接入号 mid</span><b class="mono secret-value">{{ credentials.legacy_mid || '未配置' }}</b><button class="copy-mini" type="button" @click="copy(credentials.legacy_mid)">复制</button></div>
-          <div class="secret-row"><span class="key">旧版通信密钥</span><b class="mono secret-value">{{ credentials.legacy_key || '未配置' }}</b><button class="copy-mini" type="button" :disabled="!credentials.legacy_key" @click="copy(credentials.legacy_key)">复制</button></div>
+          <div class="secret-row"><span class="key">接入号 mid</span><b class="mono secret-value">{{ credentials.mid || '未配置' }}</b><button class="copy-mini" type="button" @click="copy(credentials.mid)">复制</button></div>
+          <div class="secret-row"><span class="key">通信密钥</span><b class="mono secret-value">{{ credentials.key || '未配置' }}</b><button class="copy-mini" type="button" :disabled="!credentials.key" @click="copy(credentials.key)">复制</button></div>
         </section>
-        <section class="credentials-block">
-          <div class="credentials-block-head">
-            <div><b>V1 接口</b><small>请求签名、退款和 Webhook 验签</small></div>
-            <button class="btn btn-ghost btn-sm" type="button" :disabled="credentialsRotating !== ''" @click="rotateV2Secret">{{ credentialsRotating === 'v2' ? '正在轮换…' : '轮换 V1 密钥' }}</button>
-          </div>
-          <div class="secret-row"><span class="key">V1 Key ID</span><b class="mono secret-value">{{ credentials.v2_key_id || '未配置' }}</b><button class="copy-mini" type="button" :disabled="!credentials.v2_key_id" @click="copy(credentials.v2_key_id)">复制</button></div>
-          <div class="secret-row"><span class="key">V1 密钥</span><b class="mono secret-value">{{ credentials.v2_secret || '未配置' }}</b><button class="copy-mini" type="button" :disabled="!credentials.v2_secret" @click="copy(credentials.v2_secret)">复制</button></div>
-        </section>
-        <div class="callout warn"><span>!</span><div>轮换立即生效。轮换旧版密钥后，旧接口签名和当前监控端二维码/配置字符串都会失效；轮换 V1 密钥后，使用旧密钥的请求和 Webhook 验签会失败。请先安排好商户服务端同步更新。</div></div>
+        <div class="callout warn"><span>!</span><div>轮换立即生效。轮换通信密钥后，接口签名和当前监控端二维码/配置字符串都会失效，请先安排好技术开发同步更新。</div></div>
         <div class="credentials-foot">
-          <a href="/downloads" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">打开下载中心 ↗</a>
+          <a href="/downloads" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">打开工具下载 ↗</a>
           <button class="btn btn-primary btn-sm" type="button" @click="openMonitorFromCredentials">打开监控端配置</button>
         </div>
       </div>
@@ -296,7 +271,7 @@ onMounted(load)
             <figcaption>{{ monitor.app_name }} · 监控端二维码</figcaption>
           </figure>
           <div class="monitor-copy">
-            <span class="monitor-label">网关主机</span>
+            <span class="monitor-label">服务地址（监控端中称“网关主机”）</span>
             <b class="mono">{{ monitor.gateway_host }}</b>
             <span class="monitor-label" style="margin-top:14px">配置字符串</span>
             <code class="config-string">{{ monitor.config_string }}</code>
@@ -308,10 +283,10 @@ onMounted(load)
             </ol>
           </div>
         </div>
-        <div class="callout warn"><span>!</span><div>二维码和配置字符串包含旧版通信密钥，只应交给本商户的挂机手机。不要截图转发到群聊或公开页面。</div></div>
+        <div class="callout warn"><span>!</span><div>二维码和配置字符串包含通信密钥，只应交给本商户的挂机手机。不要截图转发到群聊或公开页面。</div></div>
         <div class="monitor-foot">
-          <a href="/downloads" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">打开下载中心 ↗</a>
-          <a href="/console/app-push" class="btn btn-ghost btn-sm">查看 AppPush 监控</a>
+          <a href="/downloads" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">打开工具下载 ↗</a>
+          <a href="/console/app-push" class="btn btn-ghost btn-sm">查看到账监控</a>
         </div>
       </div>
     </el-dialog>
@@ -321,6 +296,7 @@ onMounted(load)
 <style scoped>
 code { background:#edf0e9; padding:2px 5px; border-radius:4px; font-size:11px; }
 .form-actions { display:flex; justify-content:flex-end; gap:8px; }
+.form-section-title { padding-top:13px; margin-top:2px; border-top:1px solid var(--line); color:var(--green-800); font-size:11px; font-weight:700; letter-spacing:.08em; }
 .apps-actions { flex-wrap:wrap; justify-content:flex-end; }
 .app-actions { display:flex; justify-content:flex-end; gap:4px; white-space:nowrap; }
 .monitor-state { padding:42px 10px; text-align:center; color:var(--muted); }

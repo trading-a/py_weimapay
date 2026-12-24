@@ -71,10 +71,8 @@ class MerchantApp(TimeColumns, ControlBase):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
 
-    legacy_mid: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True, index=True)
-    legacy_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
-    v2_key_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
-    v2_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mid: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True, index=True)
+    key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     default_notify_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     default_return_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
@@ -82,7 +80,7 @@ class MerchantApp(TimeColumns, ControlBase):
     allowed_query_ips: Mapped[str] = mapped_column(Text, default="", nullable=False)
     allowed_channels: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     fee_bps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    legacy_timeout_minutes: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    timeout_minutes: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
 
 
 class AppPublication(ControlBase):
@@ -99,8 +97,7 @@ class AppPublication(ControlBase):
     merchant_status: Mapped[str] = mapped_column(String(20), nullable=False)
     app_name: Mapped[str] = mapped_column(String(100), nullable=False)
     app_status: Mapped[str] = mapped_column(String(16), nullable=False)
-    legacy_mid: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
-    v2_key_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    mid: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     snapshot: Mapped[str] = mapped_column(Text, nullable=False)
     published_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
 
@@ -111,7 +108,7 @@ class ChannelAccount(TimeColumns, ControlBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
     display_name: Mapped[str] = mapped_column(String(60), nullable=False)
-    legacy_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    channel_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
     provider: Mapped[str] = mapped_column(String(30), default="test", nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     fee_bps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -209,8 +206,7 @@ class Payment(TimeColumns, GatewayBase):
     currency: Mapped[str] = mapped_column(String(8), default="CNY", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)
     channel: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    legacy_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    api_mode: Mapped[str] = mapped_column(String(16), default="legacy", nullable=False)
+    channel_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
     notify_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     return_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     extra_data: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -281,17 +277,6 @@ class ProviderEvent(TimeColumns, GatewayBase):
     error_message: Mapped[str] = mapped_column(String(500), default="", nullable=False)
 
 
-class ApiNonce(GatewayBase):
-    __tablename__ = "pay_api_nonces"
-    __table_args__ = (UniqueConstraint("app_id", "nonce", name="uq_api_nonce"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    app_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    nonce: Mapped[str] = mapped_column(String(80), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
-
-
 class NotificationJob(TimeColumns, GatewayBase):
     __tablename__ = "pay_notification_jobs"
     __table_args__ = (Index("ix_notify_due", "status", "next_attempt_at"),)
@@ -299,9 +284,7 @@ class NotificationJob(TimeColumns, GatewayBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     event_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     event_type: Mapped[str] = mapped_column(String(48), nullable=False)
-    mode: Mapped[str] = mapped_column(String(16), nullable=False)
     payment_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    refund_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     merchant_id: Mapped[int] = mapped_column(Integer, nullable=False)
     app_id: Mapped[int] = mapped_column(Integer, nullable=False)
     request_url: Mapped[str] = mapped_column(String(800), nullable=False)
@@ -354,7 +337,7 @@ class AppPushLog(GatewayBase):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     mid: Mapped[str] = mapped_column(String(80), default="", nullable=False)
-    legacy_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    channel_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
     price_text: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     timestamp_text: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     outcome: Mapped[str] = mapped_column(String(32), default="error", nullable=False)
@@ -392,7 +375,6 @@ ALL_GATEWAY_TABLES = [
     "pay_attempts",
     "pay_refunds",
     "pay_provider_events",
-    "pay_api_nonces",
     "pay_notification_jobs",
     "pay_notification_attempts",
     "pay_app_push_logs",

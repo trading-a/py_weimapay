@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { Connection, Cpu, Guide, Monitor, Wallet } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import http from '../api/http'
 import BrandMark from '../components/BrandMark.vue'
@@ -7,45 +8,67 @@ import BrandMark from '../components/BrandMark.vue'
 const auth = useAuthStore()
 const site = ref<any>({ name: '微码支付', tagline: '稳定、清晰、可持续的支付接入服务', contact: '', channels: [] })
 const docs = ref<any[]>([])
-const consoleTarget = computed(() => (auth.me ? '/console' : '/login'))
+const mobileOpen = ref(false)
+const heroTarget = computed(() => (auth.me ? '/console' : '/register'))
+const contactHref = computed(() => (site.value.contact ? `mailto:${site.value.contact}` : ''))
 onMounted(async () => {
   try { site.value = await http.get('/site') } catch { /* portal still renders */ }
-  try { docs.value = (await http.get('/integration-docs') as any).items } catch { /* docs links are fetched from the single Markdown source */ }
+  try { docs.value = (await http.get('/integration-docs') as any).items } catch { /* the developer section can load later */ }
 })
 
 const features = [
-  { no: '01', title: '一个网关，两套接口', text: '兼容现有商户的旧版调用，同时提供新接入使用的签名接口和托管收银台。切换平台只需要调整网关地址和运营配置。', tag: 'Legacy + V1' },
-  { no: '02', title: '把支付结果说清楚', text: '只有渠道正式结果才能确认收款，超时继续查询、迟到成功仍然入账。每次状态变化都有迹可循，不把“跳回页面”当作付款成功。', tag: '可信确认' },
-  { no: '03', title: '控制台就是日常工作面', text: '从商户审核、应用凭据到支付单、退款、通知和经营数据，都在一个控制台里完成。角色决定看到的范围，分工清楚。', tag: '统一控制台' },
+  { no: '01', title: '接入简单，字段清晰', text: '按接口文档完成签名、下单和回调接入，原有业务系统不需要推翻重做。', tag: '快速接入' },
+  { no: '02', title: '到账有依据，通知可追踪', text: '平台以确认的到账结果为准，页面跳转不会当作到账。通知失败会自动重试，每次结果都能在控制台查看。', tag: '到账清楚' },
+  { no: '03', title: '一个控制台，管好收款日常', text: '支付订单、退款、二维码和经营数据集中查看，老板、财务和开发按职责协作，日常查账不用来回找记录。', tag: '统一管理' },
 ]
 const steps = [
-  { no: '1', title: '注册并提交商户', text: '创建账号，填写最基本的经营与联系人信息，平台审核后启用正式收款。' },
-  { no: '2', title: '配置应用与收款方式', text: '生成接入凭据、登记回调域名。已有商户可登记原接入号与通信密钥，保留原接口。' },
-  { no: '3', title: '接入、收款和查看', text: '创建支付单，将收银台地址交给顾客；付款结果异步通知，支付和统计同步进入控制台。' },
+  { no: '1', title: '注册并提交资料', text: '创建账号，填写基本联系信息并提交商户申请。' },
+  { no: '2', title: '按接口文档接入', text: '按接口文档完成签名、下单、回调与查询配置，审核通过后开通正式收款。' },
+  { no: '3', title: '上线收款与查账', text: '顾客付款后，到账、退款和通知进度都能在控制台逐笔查看。' },
 ]
+
+const topNav = [
+  { label: '产品能力', href: '#capabilities', icon: Guide, tone: 'sage' },
+  { label: '接入流程', href: '#flow', icon: Connection, tone: 'teal' },
+  { label: '费用与结算', href: '#pricing', icon: Wallet, tone: 'warm' },
+  { label: '开发者接入', href: '#developer', icon: Cpu, tone: 'deep' },
+]
+
+function closeMobile() {
+  mobileOpen.value = false
+}
 </script>
 
 <template>
-  <div class="portal">
+  <div class="portal" @keydown.esc="closeMobile">
     <header class="portal-nav">
       <div class="nav-inner">
         <router-link to="/" class="brand"><BrandMark /><span>{{ site.name }}<small>WEIMAPAY</small></span></router-link>
         <nav class="desktop-nav">
-          <a href="#capabilities">产品能力</a>
-          <a href="#flow">接入流程</a>
-          <a href="#pricing">服务与费率</a>
-          <router-link to="/docs">接口文档</router-link>
-          <router-link to="/downloads">下载中心</router-link>
-          <a href="#developer">开发者</a>
+          <a v-for="item in topNav" :key="item.href" :href="item.href">
+            <span class="nav-icon" :class="item.tone" aria-hidden="true"><component :is="item.icon" /></span>
+            <span>{{ item.label }}</span>
+          </a>
         </nav>
         <div class="nav-actions">
-          <router-link v-if="auth.me" class="btn btn-primary btn-sm" to="/console">进入控制台</router-link>
+          <router-link v-if="auth.me" class="btn btn-primary btn-sm" to="/console"><Monitor class="btn-icon" aria-hidden="true" />进入控制台</router-link>
           <template v-else>
             <router-link class="nav-login" to="/login">登录</router-link>
-            <router-link class="btn btn-primary btn-sm" to="/register">免费开始</router-link>
+            <router-link class="btn btn-primary btn-sm" to="/register">注册账号</router-link>
           </template>
+          <button class="mobile-nav-toggle" type="button" :aria-expanded="mobileOpen" aria-controls="portal-mobile-nav" :aria-label="mobileOpen ? '关闭导航菜单' : '打开导航菜单'" @click="mobileOpen = !mobileOpen"><i></i><i></i><i></i></button>
         </div>
       </div>
+      <nav v-if="mobileOpen" id="portal-mobile-nav" class="mobile-panel" aria-label="移动端导航">
+        <a v-for="item in topNav" :key="item.href" :href="item.href" @click="closeMobile">
+          <span class="nav-icon" :class="item.tone" aria-hidden="true"><component :is="item.icon" /></span>
+          <span>{{ item.label }}</span>
+        </a>
+        <router-link to="/docs" @click="closeMobile">接入文档</router-link>
+        <router-link to="/downloads" @click="closeMobile">工具下载</router-link>
+        <router-link v-if="!auth.me" to="/login" @click="closeMobile">登录</router-link>
+        <router-link v-else to="/console" @click="closeMobile" class="mobile-console-link"><Monitor class="mobile-console-icon" aria-hidden="true" />进入控制台</router-link>
+      </nav>
     </header>
 
     <main>
@@ -54,15 +77,15 @@ const steps = [
           <div class="hero-copy">
             <div class="hero-pill"><span></span>面向成长型商户的支付运营平台</div>
             <h1>把每一笔收款，<br>接得<span>简单稳妥。</span></h1>
-            <p class="hero-lead">{{ site.tagline }}。用清晰的接口连接你的业务，用统一的控制台掌握订单、退款与经营数据。</p>
+            <p class="hero-lead">{{ site.tagline }}。从接入、收款到退款和查账，让每一笔业务都清清楚楚。</p>
             <div class="hero-actions">
-              <router-link class="btn btn-clay" :to="consoleTarget">开始接入 <span>↗</span></router-link>
-              <router-link class="btn hero-secondary" to="/docs/legacy-api">查看接口文档与示例</router-link>
+              <router-link class="btn btn-clay" :to="heroTarget">开始接入 <span>↗</span></router-link>
+              <a class="btn hero-secondary" href="#flow">了解接入流程</a>
             </div>
             <div class="hero-trust">
-              <div><b>旧接口兼容</b><small>现有商户改地址即可切换</small></div>
-              <div><b>多数据库</b><small>SQLite · MySQL · PostgreSQL</small></div>
-              <div><b>独立部署</b><small>网关不依赖管理端运行</small></div>
+              <div><b>已有系统可迁移</b><small>按接入说明完成切换</small></div>
+              <div><b>到账结果可查</b><small>每笔订单都有处理记录</small></div>
+              <div><b>团队按职责协作</b><small>老板、财务和开发各司其职</small></div>
             </div>
           </div>
           <div class="hero-art" aria-hidden="true">
@@ -72,33 +95,34 @@ const steps = [
               <div class="receipt-amount"><small>本次收款</small><strong>¥ 1,299.00</strong></div>
               <div class="receipt-rows">
                 <div><span>商户订单</span><b>WM-2026-0128</b></div>
-                <div><span>支付方式</span><b>渠道直连</b></div>
-                <div><span>入账状态</span><b class="green">结果已确认</b></div>
+                <div><span>支付方式</span><b>在线支付</b></div>
+                <div><span>入账状态</span><b class="green">结果可查</b></div>
               </div>
               <div class="receipt-code"><i v-for="n in 28" :key="n" :style="{ height: 8 + ((n * 7) % 21) + 'px', opacity: .45 + ((n * 3) % 5) / 10 }"></i></div>
               <div class="receipt-edge"></div>
             </div>
-            <div class="float-card float-a"><span class="float-icon">✓</span><div><b>回调送达</b><small>2 秒前 · 已自动重试保护</small></div></div>
-            <div class="float-card float-b"><span class="float-icon alt">↗</span><div><b>今日收款</b><small>较昨日更稳健地增长</small></div></div>
+            <div class="illustration-note">界面示意 · 数据为示例</div>
+            <div class="float-card float-a"><span class="float-icon">✓</span><div><b>到账通知</b><small>进度可在通知记录中查看</small></div></div>
+            <div class="float-card float-b"><span class="float-icon alt">↗</span><div><b>逐笔记录</b><small>金额、退款、状态都清楚</small></div></div>
             <div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div>
           </div>
         </div>
       </section>
 
-      <section class="channels-strip">
+      <section v-if="site.channels?.length" class="channels-strip">
         <div class="strip-inner">
-          <span class="strip-label">收银台支持的方式</span>
+          <span class="strip-label">当前可用的收款方式</span>
           <div class="channel-badges">
             <div v-for="c in site.channels" :key="c.code"><i>{{ c.code.startsWith('wechat') ? '微' : '支' }}</i>{{ c.display_name }}</div>
-            <div class="more">以及商户已开通的正式渠道</div>
+            <div class="more">具体以审核通过后的可用渠道为准</div>
           </div>
         </div>
       </section>
 
       <section class="section capabilities" id="capabilities">
         <div class="section-head">
-          <div><span class="eyebrow">Built for the long run</span><h2>支付这件事，<br>清楚比花哨更重要。</h2></div>
-          <p>从一笔支付的状态判断，到一位运营同事的操作边界，我们把关键规则放在系统里，而不是留在口头说明和临时脚本里。</p>
+          <div><span class="eyebrow">为日常经营而设计</span><h2>支付这件事，<br>清楚比花哨更重要。</h2></div>
+          <p>从顾客付款到退款和通知，每个环节都有清晰的记录，团队协作也有章可循。</p>
         </div>
         <div class="feature-grid">
           <article v-for="item in features" :key="item.no" class="feature-card">
@@ -112,9 +136,9 @@ const steps = [
       <section class="section flow" id="flow">
         <div class="flow-wrap">
           <div class="flow-intro">
-            <span class="eyebrow light">From onboarding to collecting</span>
+            <span class="eyebrow light">从申请到收款</span>
             <h2>从提交资料到完成收款，<br>只需要三步。</h2>
-            <p>平台把复杂的部分留在后台，你的团队只需要关注商户、应用和每一笔订单。</p>
+            <p>按步骤提交资料、完成配置，然后专注于每一笔收款和你的日常经营。</p>
             <router-link to="/register" class="link light-link">现在就创建账号 →</router-link>
           </div>
           <div class="flow-steps">
@@ -129,21 +153,21 @@ const steps = [
 
       <section class="section pricing" id="pricing">
         <div class="pricing-text">
-          <span class="eyebrow">Simple commercials</span>
+          <span class="eyebrow">费用与结算</span>
           <h2>费用看得见，<br>合作才能走得远。</h2>
-          <p>测试环境用于联调和演示，不产生真实扣款。正式服务按成功收款计费，具体执行费率和结算安排以渠道审核及双方约定为准，不在页面里用一个模糊的“低至”做承诺。</p>
+          <p>正式服务按成功收款计费。具体费率、结算安排和退款费用以渠道审核及双方约定为准，审核通过后会在控制台明确展示。</p>
           <ul class="tick-list">
-            <li><span>✓</span>没有隐藏的接入费或年费</li>
-            <li><span>✓</span>只有成功收款才产生渠道费用</li>
-            <li><span>✓</span>退款与费用在控制台逐笔可查</li>
+            <li><span>✓</span>审核通过后可查看适用费率</li>
+            <li><span>✓</span>按成功收款金额计费，具体以签约约定为准</li>
+            <li><span>✓</span>退款与相关费用可在控制台逐笔核对</li>
           </ul>
         </div>
         <div class="price-card">
-          <div class="price-top"><span>标准接入</span><em>测试免费</em></div>
+          <div class="price-top"><span>标准接入</span><em>按约计费</em></div>
           <div class="price-main"><b>按成功收款</b><small>计费</small></div>
           <p>费率根据签约渠道和业务类型确定，审核通过后在控制台明确展示。</p>
           <div class="price-divider"></div>
-          <div class="price-rows"><span>托管收银台 <b>包含</b></span><span>旧版接口兼容 <b>包含</b></span><span>统一控制台 <b>包含</b></span><span>正式收款 <b>审核后开启</b></span></div>
+          <div class="price-rows"><span>在线收银台 <b>包含</b></span><span>接口接入 <b>包含</b></span><span>商户控制台 <b>包含</b></span><span>正式收款 <b>审核后开启</b></span></div>
           <router-link to="/register" class="btn btn-light btn-block">提交商户申请</router-link>
         </div>
       </section>
@@ -151,21 +175,21 @@ const steps = [
       <section class="developer-band" id="developer">
         <div class="dev-inner">
           <div>
-            <span class="eyebrow">Developer notes</span>
-            <h2>旧代码不必重写，<br>接口先对齐再上线。</h2>
-            <p>新平台保留旧商户熟悉的创建、查询和回调参数。接口说明和可运行的接入示例直接放在网站上，与仓库中的 Markdown 文档保持同一份。</p>
+            <span class="eyebrow">开发者接入</span>
+            <h2>需要技术接入时，<br>文档和示例在这里。</h2>
+            <p>接口文档包含字段、签名示例和完整支付流程；需要监控端或 PHP 示例时，可从<router-link to="/downloads">工具下载</router-link>获取文件。</p>
           </div>
           <div class="dev-docs">
-            <div class="dev-docs-top"><span>docs/ · Markdown</span><em>单一维护来源</em></div>
+            <div class="dev-docs-top"><span>接口文档</span><em>接入说明</em></div>
             <div v-if="docs.length" class="dev-doc-list">
               <router-link v-for="(doc, i) in docs" :key="doc.slug" :to="`/docs/${doc.slug}`" class="dev-doc">
                 <span class="dev-doc-no">0{{ i + 1 }}</span>
-                <div class="dev-doc-copy"><small>{{ doc.slug }}.md</small><h3>{{ doc.title }}</h3><p>{{ doc.summary }}</p></div>
+                <div class="dev-doc-copy"><small>接口文档</small><h3>{{ doc.title }}</h3><p>{{ doc.summary }}</p></div>
                 <span class="dev-doc-arrow">↗</span>
               </router-link>
             </div>
-            <div v-else class="dev-docs-loading">正在从仓库读取接口文档…</div>
-            <div class="dev-docs-foot"><span>网站直接读取仓库同一份文档，不再维护第二份副本</span><router-link to="/docs">打开开发者文档 →</router-link></div>
+            <div v-else class="dev-docs-loading">正在加载接入文档…</div>
+            <div class="dev-docs-foot"><span>按示例完成接入</span><router-link to="/docs/api">打开接口文档 →</router-link></div>
           </div>
         </div>
       </section>
@@ -174,7 +198,7 @@ const steps = [
     <footer class="portal-footer">
       <div class="footer-inner">
         <div class="footer-brand"><router-link to="/" class="brand"><BrandMark /><span>{{ site.name }}</span></router-link><p>为认真经营的人，提供清楚、稳妥的支付接入体验。</p></div>
-        <div class="footer-links"><a href="#capabilities">产品能力</a><a href="#flow">接入流程</a><router-link to="/docs">接口文档</router-link><router-link to="/downloads">下载中心</router-link><router-link to="/console">控制台</router-link><a :href="'mailto:' + site.contact">{{ site.contact || '联系我们' }}</a></div>
+        <div class="footer-links"><a href="#capabilities">产品能力</a><a href="#flow">接入流程</a><a href="#pricing">费用与结算</a><router-link to="/docs/api">接口文档</router-link><router-link to="/downloads">工具下载</router-link><router-link to="/console">控制台</router-link><a v-if="contactHref" :href="contactHref">{{ site.contact }}</a></div>
         <div class="footer-meta">© 2026 {{ site.name }} · 以正式签约渠道服务为准</div>
       </div>
     </footer>
@@ -185,11 +209,22 @@ const steps = [
 .portal { overflow:hidden; background:var(--paper); }
 .portal-nav { position:relative; z-index:20; height:78px; border-bottom:1px solid rgba(30,60,45,.08); background:rgba(245,243,236,.88); backdrop-filter:blur(16px); }
 .nav-inner { width:min(1180px,calc(100% - 48px)); height:100%; margin:0 auto; display:flex; align-items:center; justify-content:space-between; }
-.desktop-nav { display:flex; gap:34px; margin-left:70px; font-size:13px; color:#48584d; }
-.desktop-nav a { position:relative; padding:6px 0; }
-.desktop-nav a:hover { color:var(--green-800); }
+.desktop-nav { display:flex; align-items:center; gap:4px; margin-left:46px; font-size:13px; color:#48584d; }
+.desktop-nav a { position:relative; display:inline-flex; align-items:center; gap:8px; padding:6px 9px 6px 6px; border-radius:10px; transition:color .18s ease, background .18s ease; }
+.desktop-nav a:hover { color:var(--green-800); background:rgba(23,102,74,.055); }
+.nav-icon { display:grid; place-items:center; width:27px; height:27px; flex:0 0 auto; border:1px solid transparent; border-radius:8px; transition:background .18s ease, color .18s ease, transform .18s ease; }
+.nav-icon :deep(svg) { display:block; width:15px; height:15px; }
+.nav-icon.sage { background:#e7efe7; color:#2c674d; border-color:rgba(44,103,77,.07); }
+.nav-icon.teal { background:#e4efec; color:#2f6a61; border-color:rgba(47,106,97,.07); }
+.nav-icon.warm { background:#f3e7d9; color:#9b653f; border-color:rgba(155,101,63,.07); }
+.nav-icon.deep { background:#e7ebe4; color:#3e5546; border-color:rgba(62,85,70,.07); }
+.desktop-nav a:hover .nav-icon { background:var(--green-800); color:#fff; border-color:var(--green-800); transform:translateY(-1px); }
+.btn-icon { width:15px; height:15px; flex:0 0 auto; }
 .nav-actions { display:flex; align-items:center; gap:18px; }
 .nav-login { font-size:13px; font-weight:600; color:#415348; }
+.mobile-nav-toggle { display:none; width:34px; height:34px; padding:9px 7px; border:1px solid rgba(30,60,45,.14); border-radius:10px; background:rgba(255,255,255,.35); cursor:pointer; flex-direction:column; justify-content:center; gap:4px; }
+.mobile-nav-toggle i { display:block; height:1.5px; border-radius:2px; background:#274237; }
+.mobile-panel { display:none; }
 .hero { position:relative; background:var(--green-950); color:#f8f3e4; min-height:670px; overflow:hidden; }
 .hero::before { content:""; position:absolute; inset:0; background:radial-gradient(circle at 72% 38%, rgba(52,112,86,.55), transparent 37%), linear-gradient(115deg, #0c3027 0%, #103f32 55%, #0b2e25 100%); }
 .hero-inner { position:relative; width:min(1180px,calc(100% - 48px)); margin:0 auto; display:grid; grid-template-columns:1.04fr .96fr; gap:40px; padding:86px 0 94px; align-items:center; }
@@ -231,6 +266,7 @@ const steps = [
 .float-icon { display:grid; place-items:center; width:31px; height:31px; border-radius:9px; background:#e0eee1; color:#1d694e; font-weight:700; }
 .float-icon.alt { background:#f2e2d2; color:#9b562c; }
 .float-card b { display:block; font-size:11px; font-weight:700; } .float-card small { display:block; color:#7a857d; font-size:9px; margin-top:3px; }
+.illustration-note { position:absolute; z-index:6; right:16px; bottom:6px; color:#829c8c; font-size:10px; letter-spacing:.04em; }
 .hero-orbit { position:absolute; border-radius:50%; border:1px solid rgba(222,236,221,.11); pointer-events:none; }
 .orbit-one { width:530px; height:530px; top:-6px; left:14px; } .orbit-two { width:390px; height:390px; top:68px; left:85px; }
 @keyframes float { 0%,100%{ transform:translateY(0) rotate(var(--r,0deg)); } 50%{ transform:translateY(-9px) rotate(var(--r,0deg)); } }
@@ -288,6 +324,7 @@ const steps = [
 .dev-inner { width:min(1180px,calc(100% - 48px)); margin:auto; display:grid; grid-template-columns:1fr 1.1fr; gap:85px; align-items:center; }
 .dev-inner h2 { font-family:var(--serif); font-size:38px; line-height:1.35; letter-spacing:-.035em; font-weight:600; margin:13px 0 18px; }
 .dev-inner p { color:#697268; line-height:1.9; max-width:400px; }
+.dev-inner p a { color:var(--green-700); font-weight:650; text-decoration:underline; text-underline-offset:3px; }
 .dev-docs { background:#fffdf7; border:1px solid #dedacd; border-radius:8px 8px 18px 18px; box-shadow:0 24px 55px rgba(30,43,34,.12); overflow:hidden; }
 .dev-docs-top { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; background:#14382d; color:#aac1b1; font-family:"SFMono-Regular",Consolas,monospace; font-size:10px; letter-spacing:.02em; }
 .dev-docs-top em { font-style:normal; color:#deb08b; background:rgba(224,166,118,.12); padding:4px 8px; border-radius:99px; font-family:var(--sans); font-size:9px; }
@@ -312,6 +349,14 @@ const steps = [
   .section{padding:75px 0}.section-head{flex-direction:column;align-items:flex-start;gap:20px}.feature-grid{grid-template-columns:1fr}.feature-card{min-height:220px}.feature-top{margin-bottom:28px}
   .flow-wrap{grid-template-columns:1fr;gap:40px;padding:40px 30px}.pricing{grid-template-columns:1fr;gap:45px}.dev-inner{grid-template-columns:1fr;gap:35px}.channels-strip{padding:18px 0}.strip-inner{align-items:flex-start;flex-direction:column;gap:14px}
   .hero-trust{gap:17px;flex-wrap:wrap;flex-direction:column;margin-top:35px}.hero-trust div{display:flex;gap:10px;align-items:center}.hero-trust b{margin:0}
+  .mobile-nav-toggle{display:flex}.nav-inner{position:relative}
+  .mobile-panel{display:flex;flex-direction:column;position:absolute;z-index:30;top:100%;left:0;right:0;padding:10px 24px 22px;gap:2px;background:#f4f1e7;border-bottom:1px solid rgba(30,60,45,.12);box-shadow:0 18px 35px rgba(15,37,28,.14)}
+  .mobile-panel a{display:flex;align-items:center;gap:11px;padding:10px 2px;color:#354d40;font-size:14px;font-weight:550;border-bottom:1px solid rgba(30,60,45,.07)}
+  .mobile-panel a:last-child{border-bottom:0;color:var(--green-700);font-weight:700}
+  .mobile-panel .nav-icon{width:29px;height:29px;border-radius:9px}
+  .mobile-panel .nav-icon :deep(svg){width:16px;height:16px}
+  .mobile-console-link{font-weight:700}
+  .mobile-console-icon{width:16px;height:16px;flex:0 0 auto}
 }
 @media(max-width:560px){.nav-inner,.hero-inner,.section,.dev-inner,.footer-inner,.strip-inner{width:calc(100% - 30px)}.nav-login{display:none}.hero-inner{padding:47px 0 56px}.hero h1{font-size:42px}.flow-wrap{padding:32px 22px}.price-card{transform:none}.dev-docs-foot{flex-direction:column;align-items:flex-start}.section h2{font-size:33px}.footer-links{flex-wrap:wrap}}
 </style>

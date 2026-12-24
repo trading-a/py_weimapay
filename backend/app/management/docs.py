@@ -13,8 +13,7 @@ router = APIRouter(prefix="/api/integration-docs")
 
 # 文档内容只来自仓库 docs/ 下的 Markdown 文件；这里只控制哪些文件对外公开及顺序。
 PUBLIC_DOCS = [
-    ("legacy-api", 1),
-    ("api-v1", 2),
+    ("api", 1),
 ]
 
 

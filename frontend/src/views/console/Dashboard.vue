@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import http from '../../api/http'
 import { useAuthStore } from '../../stores/auth'
 import { useScopedLoader } from '../../composables/useScopedLoader'
-import { channelName, dt, merchantStatus, money, paymentStatus, statusClass } from '../../utils/format'
+import { channelName, dt, money, paymentStatus, statusClass, timezoneLabel } from '../../utils/format'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -50,22 +50,22 @@ const scope = useScopedLoader(load)
   <div v-loading="loading" class="dashboard">
     <template v-if="data?.needs_merchant && auth.me?.platform_admin_entry">
       <div class="page-head">
-        <div><span class="eyebrow">Platform administrator</span><h1>平台管理员账号已登录</h1><p>当前账号拥有平台管理入口，但不会在商户工作台中显示商户审核、支付渠道或跨商户数据。</p></div>
+        <div><span class="eyebrow">Platform administrator</span><h1>平台管理员账号已登录</h1><p>当前账号拥有平台管理入口，但不会在商户控制台中显示商户审核、支付渠道或跨商户数据。</p></div>
       </div>
       <section class="panel" style="padding:34px;max-width:760px">
         <h3 style="margin-top:0">前往独立的平台运营后台</h3>
-        <p class="muted" style="line-height:1.9">平台管理员使用自己的账号体系、菜单和审计，与商户工作台分开。点击左侧“平台管理”或下方按钮，通过短时登录凭据进入平台运营后台。</p>
+        <p class="muted" style="line-height:1.9">平台管理员使用自己的账号体系、菜单和审计，与商户控制台分开。点击左侧“平台管理”或下方按钮，通过短时登录凭据进入平台运营后台。</p>
         <a href="/api/auth/platform-entry" target="_blank" rel="noopener" class="btn btn-primary" style="display:inline-block;margin-top:8px">进入平台管理后台 ↗</a>
-        <p class="muted" style="font-size:12px;line-height:1.8;margin-top:18px">需要使用商户工作台管理应用、成员和收款时，请使用独立的商户账号登录，不要把商户成员身份加到平台员工账号上。</p>
+        <p class="muted" style="font-size:12px;line-height:1.8;margin-top:18px">需要使用商户控制台管理应用、成员和收款时，请使用独立的商户账号登录，不要把商户成员身份加到平台员工账号上。</p>
       </section>
     </template>
     <template v-else-if="data?.needs_merchant">
-      <div class="page-head"><div><span class="eyebrow">Welcome to Weimapay</span><h1>先创建一个商户工作空间</h1><p>你的账号已经准备好了。创建商户后可以配置收款应用、查看支付订单和经营数据；通过平台审核前只能使用测试渠道。</p></div></div>
+      <div class="page-head"><div><span class="eyebrow">Welcome to Weimapay</span><h1>先创建一个商户工作空间</h1><p>你的账号已经准备好了。创建商户后可以准备应用、查看支付订单和经营数据；审核通过后即可开通正式收款。</p></div></div>
       <div class="onboard-grid">
         <div class="panel onboard-card">
           <div class="onboard-art"><span>01</span><div class="art-ring"></div><div class="art-card"><i></i><i></i><i></i></div></div>
           <span class="eyebrow">New merchant</span><h3>填写最基本的资料</h3>
-          <p>只需要展示名称和联系人信息。资质认证由实际签约的支付渠道完成，这里不收集证件附件。</p>
+          <p>填写商户名称和联系人信息即可提交审核；实名和资质材料由实际签约的支付渠道办理，这里不需要上传证件。</p>
           <form class="onboard-form" @submit.prevent="createMerchant">
             <div class="field"><label>商户名称 *</label><input v-model="createForm.name" class="field-input" placeholder="例如：青禾数字服务" maxlength="100" /></div>
             <div class="form-grid">
@@ -78,9 +78,9 @@ const scope = useScopedLoader(load)
         </div>
         <div class="onboard-side">
           <div class="onboard-step"><b>1</b><div><h4>创建商户</h4><p>生成待审核的商户资料，你自动成为所有者。</p></div></div>
-          <div class="onboard-step"><b>2</b><div><h4>登记应用</h4><p>申请通过后配置应用、旧版接入号、通信密钥和回调域名。</p></div></div>
-          <div class="onboard-step"><b>3</b><div><h4>开始测试</h4><p>用测试渠道验证创建、付款、查询与通知的完整链路。</p></div></div>
-          <div class="onboard-note"><span>提示</span>商户在工作台整理资料并提交审核，平台在独立的运营后台审核。审核通过并开通正式渠道后才能收取真实款项。</div>
+          <div class="onboard-step"><b>2</b><div><h4>审核通过后配置应用</h4><p>按接入方式配置应用并获取接入信息；已有系统可沿用原来的接入信息。</p></div></div>
+          <div class="onboard-step"><b>3</b><div><h4>联调并上线</h4><p>如需技术对接，可按接入说明完成联调；开通正式收款后即可上线。</p></div></div>
+          <div class="onboard-note"><span>提示</span>提交资料后由平台审核。审核通过并开通正式收款后，才能收取真实款项。</div>
         </div>
       </div>
     </template>
@@ -90,28 +90,28 @@ const scope = useScopedLoader(load)
         <div>
           <span class="eyebrow">Business at a glance</span>
           <h1>你好，{{ auth.displayName }}。</h1>
-          <p>{{ merchant?.name }} · {{ scope.scopeLabel }}，过去 14 天的收款表现。数据按 {{ data.range.timezone }} 自然日汇总，金额为实际发生的支付与退款。</p>
+          <p>{{ merchant?.name }} · {{ scope.scopeLabel }}，过去 14 天的收款表现。数据按{{ timezoneLabel(data.range.timezone) }}自然日汇总，金额为实际发生的支付与退款。</p>
         </div>
         <div class="actions">
           <button class="btn btn-ghost btn-sm" @click="showCreate = true">＋ 新建商户</button>
-          <router-link to="/console/apps" class="btn btn-primary btn-sm">管理接入应用</router-link>
+          <router-link to="/console/apps" class="btn btn-primary btn-sm">管理收款应用</router-link>
         </div>
       </div>
 
       <div v-if="merchant && merchant.status !== 'active'" class="callout warn" style="margin-bottom:18px">
-        <span>!</span><div><strong>{{ merchant.status === 'suspended' ? '商户已被暂停' : '商户正在等待审核' }}。</strong>{{ merchant.review_reason || '平台审核通过并启用正式渠道后，才能使用旧接口或新接口收取真实款项。' }} 现在仍可整理应用和接入配置。</div>
+        <span>!</span><div><strong>{{ merchant.status === 'suspended' ? '收款服务已暂停' : '商户申请正在审核' }}。</strong>{{ merchant.review_reason || '审核通过并开通正式收款后，才能收取真实款项。' }} 现在仍可整理应用和接入配置。</div>
       </div>
 
       <div class="stat-grid">
         <div class="stat-card dark"><div class="label"><span>成功收款</span><span>14 DAYS</span></div><div class="value">{{ money(data.totals.paid_amount) }}</div><div class="sub">{{ data.totals.paid_count }} 笔已确认支付</div></div>
         <div class="stat-card"><div class="label"><span>已退款</span><span>01</span></div><div class="value">{{ money(data.totals.refund_amount) }}</div><div class="sub">{{ data.totals.refund_count }} 笔退款</div></div>
         <div class="stat-card"><div class="label"><span>净收款</span><span>02</span></div><div class="value">{{ money(data.totals.net_amount) }}</div><div class="sub">成功收款减退款</div></div>
-        <div class="stat-card warm"><div class="label"><span>估算费用</span><span>03</span></div><div class="value">{{ money(data.totals.fee_amount) }}</div><div class="sub">按每笔成功收款时的应用费率记录</div></div>
+        <div class="stat-card warm"><div class="label"><span>手续费（估算）</span><span>03</span></div><div class="value">{{ money(data.totals.fee_amount) }}</div><div class="sub">按成功收款时的费率计算</div></div>
       </div>
 
       <div class="dash-grid">
         <section class="panel chart-panel">
-          <div class="panel-head"><div><h3>每日成功收款</h3><p>{{ data.range.from }} 至 {{ data.range.to }} · {{ data.range.timezone }}</p></div><div class="chart-sum"><span>区间收款 <b>{{ money(chartTotal) }}</b></span><span class="legend">成功收款</span><span class="legend clay">退款</span></div></div>
+          <div class="panel-head"><div><h3>每日成功收款</h3><p>{{ data.range.from }} 至 {{ data.range.to }} · {{ timezoneLabel(data.range.timezone) }}</p></div><div class="chart-sum"><span>区间收款 <b>{{ money(chartTotal) }}</b></span><span class="legend">成功收款</span><span class="legend clay">退款</span></div></div>
           <div class="panel-body chart-body">
             <div class="chart-y"><span>{{ money(maxDaily) }}</span><span>{{ money(Math.round(maxDaily / 2)) }}</span><span>¥0</span></div>
             <div class="chart-bars">
@@ -146,12 +146,12 @@ const scope = useScopedLoader(load)
           <tbody>
             <tr v-for="p in data.recent_payments" :key="p.id" class="clickable" @click="router.push(`/console/payments/${p.id}`)">
               <td><b class="mono" style="font-size:12px">{{ p.order_no }}</b><span class="cell-sub">{{ p.merchant_order_no }}</span></td>
-              <td>{{ p.app_name }}<span class="cell-sub">{{ channelName(p.channel) }} · {{ p.api_mode === 'legacy' ? '旧版接口' : '新接口' }}</span></td>
+              <td>{{ p.app_name }}<span class="cell-sub">{{ channelName(p.channel) }}</span></td>
               <td class="num strong">{{ money(p.amount) }}</td>
               <td><span class="tag" :class="statusClass(p.status)">{{ paymentStatus[p.status] || p.status }}</span></td>
               <td class="muted">{{ dt(p.created_at) }}</td>
             </tr>
-            <tr v-if="!data.recent_payments.length"><td colspan="5"><div class="empty"><strong>还没有支付单</strong>完成应用配置后，创建的第一笔测试支付会显示在这里。</div></td></tr>
+            <tr v-if="!data.recent_payments.length"><td colspan="5"><div class="empty"><strong>还没有支付单</strong>完成应用配置并创建第一笔支付后，订单会显示在这里。</div></td></tr>
           </tbody>
         </table></div>
       </section>

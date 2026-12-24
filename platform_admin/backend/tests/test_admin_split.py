@@ -127,7 +127,7 @@ def test_admin_app_push_monitor_and_admin_only_protocol(admin_client, merchant_c
     with SessionLocal() as db:
         row = AppPushLog(
             mid="10001",
-            legacy_type=1,
+            channel_type=1,
             price_text="1.00",
             timestamp_text="1798000000",
             outcome="accepted",
@@ -164,7 +164,7 @@ def test_admin_app_push_monitor_and_admin_only_protocol(admin_client, merchant_c
     protocol = admin_client.get("/api/v1/payment-admin/app-push/protocol", headers=headers)
     assert protocol.status_code == 200, protocol.text
     assert protocol.json()["data"]["admin_only"] is True
-    assert "md5(type + price + t + legacy_key)" in protocol.json()["data"]["markdown"]
+    assert "md5(type + price + t + key)" in protocol.json()["data"]["markdown"]
     public_docs = merchant_client.get("/api/integration-docs")
     assert public_docs.status_code == 200
     assert all("app" not in item["slug"] for item in public_docs.json()["items"])
@@ -177,7 +177,6 @@ def test_admin_notification_detail_exposes_http_packet_history(admin_client, env
         job = NotificationJob(
             event_id="evt_packet_detail_test",
             event_type="payment.succeeded",
-            mode="legacy",
             payment_id=0,
             merchant_id=env["merchant_id"],
             app_id=0,
@@ -200,7 +199,7 @@ def test_admin_notification_detail_exposes_http_packet_history(admin_client, env
                 duration_ms=123,
                 request_method="GET",
                 request_url="http://merchant.test/notify?price=1.00",
-                request_headers='{"User-Agent":"Weimapay-Legacy/1.0"}',
+                request_headers='{"User-Agent":"Weimapay/1.0"}',
                 request_body="",
                 response_status=200,
                 response_headers='{"content-type":"text/plain"}',
@@ -418,7 +417,6 @@ def _platform_paid(db, app: MerchantApp, order_no: str, amount: int, notify_url:
         amount=amount,
         currency="CNY",
         description="platform scope",
-        api_mode="v2",
         channel="wechat_qr",
         notify_url=notify_url,
     )
@@ -451,7 +449,8 @@ def test_platform_approval_creates_default_app_idempotently(admin_client, env):
     data = approved.json()["data"]
     assert data["status"] == "active"
     assert data["default_app_created"] is True
-    assert "legacy" not in approved.text.lower()
+    assert "v2" not in approved.text.lower()
+    assert "旧版" not in approved.text
 
     with SessionLocal() as db:
         apps = list(
@@ -466,8 +465,8 @@ def test_platform_approval_creates_default_app_idempotently(admin_client, env):
         assert default_app.name == "默认收款应用"
         assert default_app.status == "active"
         assert default_app.fee_bps == 38
-        assert default_app.legacy_mid and default_app.legacy_mid.isdigit()
-        assert default_app.legacy_key_enc and default_app.v2_secret_enc
+        assert default_app.mid and default_app.mid.isdigit()
+        assert default_app.key_enc
         assert db.get(AppPublication, default_app.id) is not None
         audit = db.scalar(
             select(AuditLog).where(

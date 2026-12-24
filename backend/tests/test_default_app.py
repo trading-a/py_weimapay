@@ -45,12 +45,10 @@ def test_first_app_is_created_once_with_normal_defaults(data):
         assert app.name == "默认收款应用"
         assert app.status == "active"
         assert app.fee_bps == 38
-        assert app.legacy_timeout_minutes == 5
-        assert app.legacy_mid and app.legacy_mid.isdigit()
+        assert app.timeout_minutes == 5
+        assert app.mid and app.mid.isdigit()
         assert set(app.allowed_channels.split(",")) == {"wechat_qr", "alipay_qr"}
-        assert decrypt_secret(app.legacy_key_enc)
-        assert decrypt_secret(app.v2_secret_enc)
-        assert app.v2_key_id
+        assert decrypt_secret(app.key_enc)
         assert db.get(AppPublication, app.id) is not None
 
         same, again = ensure_first_app(db, merchant_id)

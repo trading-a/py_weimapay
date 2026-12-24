@@ -6,13 +6,11 @@ import BrandMark from '../components/BrandMark.vue'
 import http from '../api/http'
 import { useAuthStore } from '../stores/auth'
 
-interface DocItem { slug: string; title: string; summary: string }
 interface TocItem { level: number; title: string; id: string }
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const docs = ref<DocItem[]>([])
 const current = ref<any>(null)
 const html = ref('')
 const toc = ref<TocItem[]>([])
@@ -22,21 +20,16 @@ const activeHeading = ref('')
 let loadSequence = 0
 let observer: IntersectionObserver | null = null
 
-const currentIndex = computed(() => docs.value.findIndex((item) => item.slug === current.value?.slug))
-const nextDoc = computed(() => {
-  if (currentIndex.value < 0 || currentIndex.value >= docs.value.length - 1) return null
-  return docs.value[currentIndex.value + 1]
-})
 const nextAction = computed(() => {
   if (auth.merchant && auth.can('merchant:apps:read')) {
-    return { to: '/console/apps', kicker: '准备好接入凭据后', title: '前往应用管理配置接入号、密钥和回调域名 →' }
+    return { to: '/console/apps', kicker: '下一步', title: '前往应用管理配置接入和监控端 →' }
   }
   if (!auth.me) {
-    return { to: '/login', kicker: '还没有登录商户控制台', title: '登录后前往应用管理配置接入凭据 →' }
+    return { to: '/login', kicker: '还没有登录商户控制台', title: '登录后前往应用管理配置接入信息 →' }
   }
-  return { to: '/console', kicker: '下一步', title: '返回控制台查看当前工作空间 →' }
+  return { to: '/console', kicker: '下一步', title: '返回商户控制台查看当前工作空间 →' }
 })
-const currentSlug = computed(() => String(route.params.slug || 'legacy-api'))
+const currentSlug = computed(() => 'api')
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: false })
 
 function headingText(inline: any): string {
@@ -93,7 +86,7 @@ function renderMarkdown(source: string) {
         token.attrSet('target', '_blank')
         token.attrSet('rel', 'noopener noreferrer')
       } else if (href.endsWith('.md') && !href.startsWith('http')) {
-        token.attrSet('href', `/docs/${href.split('/').pop()?.replace(/\.md$/, '') || 'legacy-api'}`)
+        token.attrSet('href', `/docs/${href.split('/').pop()?.replace(/\.md$/, '') || 'api'}`)
       }
     }
   }
@@ -125,14 +118,6 @@ function observeHeadings() {
   })
 }
 
-async function loadDocsList() {
-  try {
-    docs.value = (await http.get('/integration-docs') as any).items
-  } catch {
-    if (!error.value) error.value = '文档目录暂时无法加载，请稍后刷新重试。'
-  }
-}
-
 async function loadDoc(slug: string) {
   const sequence = ++loadSequence
   loading.value = true
@@ -142,7 +127,7 @@ async function loadDoc(slug: string) {
     if (sequence !== loadSequence) return
     current.value = result
     renderMarkdown(result.markdown)
-    document.title = `${result.title} · 微码支付接口文档`
+    document.title = `${result.title} · 微码支付`
     await nextTick()
     if (route.hash) {
       document.getElementById(decodeURIComponent(route.hash.slice(1)))?.scrollIntoView({ block: 'start' })
@@ -154,28 +139,28 @@ async function loadDoc(slug: string) {
     current.value = null
     html.value = ''
     toc.value = []
-    error.value = e?.response?.status === 404 ? '没有找到这份接口文档。' : '接口文档加载失败，请检查服务是否可用。'
+    error.value = e?.response?.status === 404 ? '没有找到这份接口文档。' : '接口文档加载失败，请稍后重试。'
   } finally {
     if (sequence === loadSequence) loading.value = false
   }
 }
 
-function goDoc(slug: string) {
-  if (slug === route.params.slug) return
-  router.push(`/docs/${slug}`)
-}
-
 onMounted(async () => {
-  await loadDocsList()
-  if (!['legacy-api', 'api-v1'].includes(currentSlug.value)) {
-    await router.replace('/docs/legacy-api')
+  const slug = String(route.params.slug || 'api')
+  if (slug !== 'api') {
+    await router.replace('/docs/api')
     return
   }
-  await loadDoc(currentSlug.value)
+  await loadDoc('api')
 })
 
 watch(() => route.params.slug, (slug) => {
-  if (slug && route.name === 'docs') loadDoc(String(slug))
+  if (!slug) return
+  if (slug !== 'api') {
+    router.replace('/docs/api')
+    return
+  }
+  if (route.name === 'docs') loadDoc('api')
 })
 
 onBeforeUnmount(() => {
@@ -192,7 +177,7 @@ onBeforeUnmount(() => {
         <nav class="docs-top-links">
           <router-link to="/">首页</router-link>
           <router-link to="/docs" class="active">接口文档</router-link>
-          <router-link to="/downloads">下载中心</router-link>
+          <router-link to="/downloads">工具下载</router-link>
           <a href="/#flow">接入流程</a>
         </nav>
         <router-link class="btn btn-primary btn-sm" :to="auth.me ? '/console' : '/login'">{{ auth.me ? '进入控制台' : '登录 / 开始接入' }}</router-link>
@@ -204,41 +189,25 @@ onBeforeUnmount(() => {
         <div class="side-title">
           <span class="eyebrow">Integration guide</span>
           <h1>接口文档</h1>
-          <p>先看接入示例，再查字段与签名。文档随代码仓库维护，网站直接读取同一份 Markdown。</p>
-        </div>
-        <nav class="doc-library" aria-label="接口文档目录">
-          <button v-for="(doc, index) in docs" :key="doc.slug" class="doc-pick" :class="{ active: doc.slug === currentSlug }" @click="goDoc(doc.slug)">
-            <span class="doc-pick-no">0{{ index + 1 }} / {{ doc.slug }}.md</span>
-            <strong>{{ doc.title }}</strong>
-            <small>{{ doc.summary }}</small>
-          </button>
-          <div v-if="!docs.length && loading" class="side-loading">正在读取文档目录…</div>
-        </nav>
-        <div class="single-source">
-          <span class="source-glyph">M↓</span>
-          <div><b>单一维护来源</b><small>仓库 docs/ 下的 Markdown<br>网站不另存接口文档副本</small></div>
+          <p>面向开发者的接入说明，按示例完成接入。</p>
         </div>
       </aside>
 
       <main class="doc-main">
         <div v-if="current" class="doc-crumb">
-          <div><span>文档</span><b>/</b><span>{{ current.slug }}.md</span></div>
-          <a :href="`/api/integration-docs/${current.slug}/raw`" download class="md-download">下载 Markdown <span>↓</span></a>
+          <div><span>接口文档</span><b>/</b><span>{{ current.title }}</span></div>
+          <a :href="`/api/integration-docs/${current.slug}/raw`" download class="md-download">下载文档 <span>↓</span></a>
         </div>
-        <div v-if="loading" class="doc-state"><span class="spinner"></span>正在读取文档…</div>
-        <div v-else-if="error" class="doc-state error-state"><strong>{{ error }}</strong><p>接口文档可直接从仓库 docs/ 目录维护，保存后刷新即可展示。</p><button class="btn btn-primary btn-sm" @click="loadDoc(currentSlug)">重新加载</button></div>
+        <div v-if="loading" class="doc-state"><span class="spinner"></span>正在加载文档…</div>
+        <div v-else-if="error" class="doc-state error-state"><strong>{{ error }}</strong><p>请稍后重试；如持续无法打开，请联系平台获取帮助。</p><button class="btn btn-primary btn-sm" @click="loadDoc(currentSlug)">重新加载</button></div>
         <template v-else-if="current">
           <div class="doc-heading">
-            <span class="doc-kicker">{{ current.slug === 'api-v1' ? 'NEW INTEGRATION · V1' : 'LEGACY COMPATIBILITY' }}</span>
             <h1>{{ current.title }}</h1>
             <p>{{ current.summary }}</p>
           </div>
           <article class="doc-content" v-html="html"></article>
           <div class="doc-tail">
-            <router-link v-if="nextDoc" :to="`/docs/${nextDoc.slug}`" class="next-doc">
-              <span>下一篇文档</span><strong>{{ nextDoc.title }} →</strong>
-            </router-link>
-            <router-link v-else :to="nextAction.to" class="next-doc">
+            <router-link :to="nextAction.to" class="next-doc">
               <span>{{ nextAction.kicker }}</span><strong>{{ nextAction.title }}</strong>
             </router-link>
           </div>

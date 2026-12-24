@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from app.core.db import SessionLocal
 from app.management.main import app as management_app
 from app.models import AppPushLog, Merchant, NotificationJob, Payment
-from conftest import legacy_create, login
+from conftest import create_order, login
 
 
 def _push_params(data, *, price="1.00", typ="1", timestamp=None, sign=None):
@@ -18,10 +18,10 @@ def _push_params(data, *, price="1.00", typ="1", timestamp=None, sign=None):
     supplied = sign
     if supplied is None:
         supplied = hashlib.md5(
-            (str(typ) + str(price) + str(ts) + data["legacy_key"]).encode("utf-8")
+            (str(typ) + str(price) + str(ts) + data["key"]).encode("utf-8")
         ).hexdigest()
     return {
-        "id": data["legacy_mid"],
+        "id": data["mid"],
         "t": str(ts),
         "type": str(typ),
         "price": str(price),
@@ -30,7 +30,7 @@ def _push_params(data, *, price="1.00", typ="1", timestamp=None, sign=None):
 
 
 def test_app_push_confirms_pending_order_and_records_packet(gateway, data):
-    created = legacy_create(
+    created = create_order(
         gateway, data, "APP-PUSH-OK-1", price="1.00", notify_url="http://merchant.test/app-notify"
     )
     assert created.json()["code"] == 1, created.text
@@ -54,7 +54,7 @@ def test_app_push_confirms_pending_order_and_records_packet(gateway, data):
         log = logs[0]
         assert log.success is True and log.outcome == "accepted"
         assert log.response_code == 1
-        assert log.mid == data["legacy_mid"]
+        assert log.mid == data["mid"]
         assert log.payment_id == payment.id
         assert log.notification_job_id == job.id
         assert log.request_method == "POST"
@@ -88,7 +88,7 @@ def test_app_push_confirms_pending_order_and_records_packet(gateway, data):
 
 
 def test_app_push_rejections_are_all_recorded(gateway, data):
-    created = legacy_create(gateway, data, "APP-PUSH-BAD-1", price="1.00")
+    created = create_order(gateway, data, "APP-PUSH-BAD-1", price="1.00")
     assert created.json()["code"] == 1, created.text
     now = int(time.time())
 
@@ -121,7 +121,7 @@ def test_app_push_rejections_are_all_recorded(gateway, data):
             "no_order",
         ]
         assert all(item.success is False and item.response_code == -1 for item in logs)
-        assert logs[-1].mid == data["legacy_mid"]
+        assert logs[-1].mid == data["mid"]
         assert logs[0].merchant_id == data["merchant_id"]
         assert logs[0].payment_id is None
         assert "application/x-www-form-urlencoded" in logs[0].request_headers
@@ -143,7 +143,7 @@ def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway
     owner = login(management, data["merchant_email"], data["merchant_password"])
     assert owner["active_scope"]["type"] == "merchant"
 
-    created = legacy_create(
+    created = create_order(
         gateway,
         data,
         "MERCHANT-MONITOR-1",
@@ -192,7 +192,7 @@ def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway
     detail = management.get(f"/api/console/app-push/{accepted['id']}")
     assert detail.status_code == 200, detail.text
     packet = detail.json()
-    assert packet["request"]["params"]["id"] == data["legacy_mid"]
+    assert packet["request"]["params"]["id"] == data["mid"]
     assert "sign" in packet["request"]["params"]
     assert packet["response"]["body"]["code"] == 1
     assert packet["payment"]["public_id"] == accepted["payment_public_id"]
@@ -257,11 +257,11 @@ def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway
 
 
 def test_original_apk_millisecond_get_push_confirms_payment(gateway, data):
-    created = legacy_create(gateway, data, "ORIGINAL-APK-1", price="1.00")
+    created = create_order(gateway, data, "ORIGINAL-APK-1", price="1.00")
     assert created.json()["code"] == 1, created.text
     timestamp = str(int(time.time() * 1000))
     sign = hashlib.md5(
-        ("1" + "1.0" + timestamp + data["legacy_key"]).encode("utf-8")
+        ("1" + "1.0" + timestamp + data["key"]).encode("utf-8")
     ).hexdigest()
 
     response = gateway.get(
@@ -271,7 +271,7 @@ def test_original_apk_millisecond_get_push_confirms_payment(gateway, data):
             "type": "1",
             "price": "1.0",
             "sign": sign,
-            "id": data["legacy_mid"],
+            "id": data["mid"],
         },
     )
     assert response.status_code == 200
@@ -284,11 +284,11 @@ def test_original_apk_millisecond_get_push_confirms_payment(gateway, data):
 
 
 def test_millisecond_timestamp_outside_window_is_rejected(gateway, data):
-    created = legacy_create(gateway, data, "ORIGINAL-APK-STALE", price="1.00")
+    created = create_order(gateway, data, "ORIGINAL-APK-STALE", price="1.00")
     assert created.json()["code"] == 1, created.text
     stale = str(int((time.time() - 3600) * 1000))
     sign = hashlib.md5(
-        ("1" + "1.0" + stale + data["legacy_key"]).encode("utf-8")
+        ("1" + "1.0" + stale + data["key"]).encode("utf-8")
     ).hexdigest()
     response = gateway.get(
         "/appPush",
@@ -297,7 +297,7 @@ def test_millisecond_timestamp_outside_window_is_rejected(gateway, data):
             "type": "1",
             "price": "1.0",
             "sign": sign,
-            "id": data["legacy_mid"],
+            "id": data["mid"],
         },
     )
     assert response.json()["code"] == -1
@@ -314,9 +314,9 @@ def test_millisecond_timestamp_outside_window_is_rejected(gateway, data):
 
 def test_original_apk_heartbeat_accepts_seconds_and_milliseconds(gateway, data):
     for raw in (str(int(time.time())), str(int(time.time() * 1000))):
-        sign = hashlib.md5((raw + data["legacy_key"]).encode("utf-8")).hexdigest()
+        sign = hashlib.md5((raw + data["key"]).encode("utf-8")).hexdigest()
         response = gateway.get(
-            "/appHeart", params={"t": raw, "sign": sign, "id": data["legacy_mid"]}
+            "/appHeart", params={"t": raw, "sign": sign, "id": data["mid"]}
         )
         assert response.status_code == 200
         assert response.json() == "监控心跳正常！"
@@ -325,11 +325,11 @@ def test_original_apk_heartbeat_accepts_seconds_and_milliseconds(gateway, data):
         assert db.scalar(select(func.count(NotificationJob.id))) == 0
 
 
-def test_heartbeat_errors_are_legacy_strings_and_do_not_confirm(gateway, data):
+def test_heartbeat_errors_are_plain_strings_and_do_not_confirm(gateway, data):
     current = str(int(time.time() * 1000))
-    valid_sign = hashlib.md5((current + data["legacy_key"]).encode("utf-8")).hexdigest()
+    valid_sign = hashlib.md5((current + data["key"]).encode("utf-8")).hexdigest()
     bad = gateway.get(
-        "/appHeart", params={"t": current, "sign": "0" * 32, "id": data["legacy_mid"]}
+        "/appHeart", params={"t": current, "sign": "0" * 32, "id": data["mid"]}
     )
     assert bad.status_code == 200
     assert bad.json() == "签名校验不通过"
@@ -339,17 +339,17 @@ def test_heartbeat_errors_are_legacy_strings_and_do_not_confirm(gateway, data):
     assert unknown.status_code == 200
     assert unknown.json() == "无商户号！"
     stale = str(int((time.time() - 3600) * 1000))
-    stale_sign = hashlib.md5((stale + data["legacy_key"]).encode("utf-8")).hexdigest()
+    stale_sign = hashlib.md5((stale + data["key"]).encode("utf-8")).hexdigest()
     expired = gateway.get(
-        "/appHeart", params={"t": stale, "sign": stale_sign, "id": data["legacy_mid"]}
+        "/appHeart", params={"t": stale, "sign": stale_sign, "id": data["mid"]}
     )
     assert expired.json() == "时间戳超出允许范围"
     invalid_raw = "not-a-timestamp"
     invalid_sign = hashlib.md5(
-        (invalid_raw + data["legacy_key"]).encode("utf-8")
+        (invalid_raw + data["key"]).encode("utf-8")
     ).hexdigest()
     invalid = gateway.get(
         "/appHeart",
-        params={"t": invalid_raw, "sign": invalid_sign, "id": data["legacy_mid"]},
+        params={"t": invalid_raw, "sign": invalid_sign, "id": data["mid"]},
     )
     assert invalid.json() == "时间戳无效"

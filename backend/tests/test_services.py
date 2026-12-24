@@ -33,7 +33,6 @@ def _paid_payment(db, data, order_no="SVC-0001", amount=1000):
         amount=amount,
         currency="CNY",
         description="service test",
-        api_mode="v2",
         channel="wechat_qr",
     )
     attempt = start_attempt(db, payment, publication, channel_code="wechat_qr")
@@ -72,8 +71,7 @@ def test_late_verified_success_is_accepted_after_expiry(data):
             amount=1000,
             currency="CNY",
             description="late",
-            api_mode="v2",
-            channel="wechat_qr",
+                channel="wechat_qr",
         )
         attempt = start_attempt(db, payment, publication, channel_code="wechat_qr")
         db.refresh(payment)
@@ -110,8 +108,7 @@ def test_confirmation_rejects_amount_mismatch(data):
             amount=1000,
             currency="CNY",
             description="amount",
-            api_mode="v2",
-            channel="wechat_qr",
+                channel="wechat_qr",
         )
         attempt = start_attempt(db, payment, publication, channel_code="wechat_qr")
         db.commit()
@@ -173,8 +170,7 @@ def test_close_pending_and_expire_worker_paths(data):
             amount=500,
             currency="CNY",
             description="close",
-            api_mode="v2",
-        )
+            )
         db.commit()
         canceled = close_payment(db, pending)
         db.commit()
@@ -187,8 +183,7 @@ def test_close_pending_and_expire_worker_paths(data):
             amount=500,
             currency="CNY",
             description="expire",
-            api_mode="v2",
-            channel="wechat_qr",
+                channel="wechat_qr",
         )
         start_attempt(db, expiring, publication, channel_code="wechat_qr")
         db.commit()

@@ -7,7 +7,7 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'portal', component: () => import('../views/Portal.vue') },
     { path: '/downloads', name: 'downloads', component: () => import('../views/Downloads.vue'), meta: { title: '下载中心' } },
-    { path: '/docs', redirect: '/docs/legacy-api' },
+    { path: '/docs', redirect: '/docs/api' },
     { path: '/docs/:slug', name: 'docs', component: () => import('../views/Docs.vue'), meta: { title: '接口文档' } },
     { path: '/login', name: 'login', component: () => import('../views/Login.vue'), meta: { guest: true } },
     { path: '/register', name: 'register', component: () => import('../views/Register.vue'), meta: { guest: true } },
@@ -57,7 +57,7 @@ const router = createRouter({
           path: 'app-push',
           name: 'app-push',
           component: () => import('../views/console/AppPush.vue'),
-          meta: { title: 'AppPush 监控', merchant: 'merchant:notifications:read', appScope: true },
+          meta: { title: '到账监控', merchant: 'merchant:notifications:read', appScope: true },
         },
         {
           path: 'apps',

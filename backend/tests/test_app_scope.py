@@ -35,7 +35,6 @@ def _paid(db, app: MerchantApp, order_no: str, amount: int, *, notify: bool = Fa
         amount=amount,
         currency="CNY",
         description="scope",
-        api_mode="v2",
         channel="wechat_qr",
         notify_url="http://merchant.test/notify" if notify else "",
     )

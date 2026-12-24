@@ -39,15 +39,15 @@ def resolve_app_filter(
     *,
     merchant_id: int | None = None,
 ) -> MerchantApp | NumericAppFilter | None:
-    """Resolve the canonical filter while keeping legacy numeric app_id support."""
+    """Resolve the canonical filter while keeping numeric app_id support."""
     app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
     if numeric_app_id is None:
         return app
-    legacy = db.get(MerchantApp, numeric_app_id)
-    if legacy is None or (merchant_id is not None and legacy.merchant_id != merchant_id):
+    fallback = db.get(MerchantApp, numeric_app_id)
+    if fallback is None or (merchant_id is not None and fallback.merchant_id != merchant_id):
         if app is not None:
             raise not_found("应用不存在")
         return NumericAppFilter(numeric_app_id)
-    if app is not None and app.id != legacy.id:
+    if app is not None and app.id != fallback.id:
         raise bad_request("应用筛选参数不一致")
-    return legacy
+    return fallback

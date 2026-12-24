@@ -22,14 +22,14 @@ const site = ref<any>({ environment: 'development' })
 const hasMerchant = computed(() => Boolean(auth.merchant))
 const currentLabel = computed(() => {
   if (auth.me?.platform_admin_entry && !hasMerchant.value) return '平台管理账号'
-  return auth.merchant?.name || '个人工作台'
+  return auth.merchant?.name || '个人账号'
 })
 const roleLabel = computed(() => {
   if (auth.me?.platform_admin_entry && !hasMerchant.value) return '平台员工账号'
   return auth.me?.active_scope.merchant?.role_label
 })
 const initial = computed(() => (auth.displayName || 'U').slice(0, 1))
-const pageTitle = computed(() => (route.meta.title as string) || '控制台')
+const pageTitle = computed(() => (route.meta.title as string) || '商户控制台')
 
 interface NavLink { label: string; icon: Component; to?: string; href?: string; need?: string }
 interface NavGroup { label: string; items: NavLink[]; externalItems?: NavLink[] }
@@ -44,15 +44,16 @@ const navGroups = computed<NavGroup[]>(() => {
       { to: '/console/qrcodes', label: '二维码管理', icon: Picture, need: 'merchant:qrcodes:read' },
       { to: '/console/refunds', label: '退款记录', icon: RefreshLeft, need: 'merchant:refunds:read' },
       { to: '/console/notifications', label: '通知记录', icon: Bell, need: 'merchant:notifications:read' },
-      { to: '/console/app-push', label: 'AppPush 监控', icon: Cellphone, need: 'merchant:notifications:read' },
+      { to: '/console/app-push', label: '到账监控', icon: Cellphone, need: 'merchant:notifications:read' },
     ] })
     run.push({ label: '接入与团队', items: [
       { to: '/console/apps', label: '应用管理', icon: Grid, need: 'merchant:apps:read' },
       { to: '/console/members', label: '成员管理', icon: User, need: 'merchant:members:read' },
       { to: '/console/settings', label: '商户设置', icon: Setting, need: 'merchant:settings:manage' },
-    ], externalItems: [
-      { href: '/docs', label: '接口文档', icon: Reading },
-      { href: '/downloads', label: '下载中心', icon: Download },
+    ] })
+    run.push({ label: '接入帮助', items: [], externalItems: [
+      { href: '/docs/api', label: '接口文档', icon: Reading },
+      { href: '/downloads', label: '工具下载', icon: Download },
     ] })
   }
   return run.map((group) => ({
@@ -144,7 +145,7 @@ onMounted(async () => {
       </nav>
 
       <div class="side-bottom">
-        <div class="env-badge"><i></i><div><b>{{ site.environment === 'production' ? '生产环境' : '开发演示环境' }}</b><small>{{ site.environment === 'production' ? '配置变更请谨慎操作' : '测试渠道不会真实扣款' }}</small></div></div>
+        <div class="env-badge"><i></i><div><b>{{ site.environment === 'production' ? '正式环境' : '测试模式' }}</b><small>{{ site.environment === 'production' ? '当前处于正式环境' : '测试付款不会真实扣款' }}</small></div></div>
         <el-dropdown trigger="click" @command="(cmd: string) => cmd === 'logout' ? logout() : router.push(cmd)">
           <button class="user-chip"><span class="avatar">{{ initial }}</span><span class="user-chip-text"><b>{{ auth.displayName }}</b><small>{{ auth.me?.user.email }}</small></span><ArrowDown class="user-arrow" /></button>
           <template #dropdown>
@@ -160,10 +161,10 @@ onMounted(async () => {
 
     <div class="main-wrap">
       <header class="topbar">
-        <div class="top-left"><button class="icon-btn mobile-menu" @click="sidebarOpen = true"><Fold /></button><div><span class="top-eyebrow">{{ auth.me?.platform_admin_entry && !hasMerchant ? 'PLATFORM ADMIN' : 'MERCHANT WORKSPACE' }}</span><h2>{{ pageTitle }}</h2></div><AppScopePicker v-if="route.meta.appScope && hasMerchant" /></div>
+        <div class="top-left"><button class="icon-btn mobile-menu" @click="sidebarOpen = true"><Fold /></button><div><span class="top-eyebrow">{{ auth.me?.platform_admin_entry && !hasMerchant ? '平台管理' : '商户控制台' }}</span><h2>{{ pageTitle }}</h2></div><AppScopePicker v-if="route.meta.appScope && hasMerchant" /></div>
         <div class="top-right">
-          <a href="/docs" target="_blank" rel="noopener" class="top-link">接口文档</a>
-          <a href="/downloads" target="_blank" rel="noopener" class="top-link">下载中心</a>
+          <a href="/docs" target="_blank" rel="noopener" class="top-link">接入文档</a>
+          <a href="/downloads" target="_blank" rel="noopener" class="top-link">工具下载</a>
           <router-link to="/" class="top-link">官网</router-link>
           <span class="top-divider"></span>
           <span class="top-date">{{ new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }) }}</span>
@@ -174,7 +175,7 @@ onMounted(async () => {
         </div>
       </header>
       <main class="page-body"><router-view v-slot="{ Component }"><transition name="page" mode="out-in"><component :is="Component" :key="route.fullPath" /></transition></router-view></main>
-      <footer class="console-footer"><span>© 2026 微码支付</span><span>独立网关 · 统一控制台</span></footer>
+      <footer class="console-footer"><span>© 2026 微码支付</span><span>商户控制台</span></footer>
     </div>
   </div>
 </template>

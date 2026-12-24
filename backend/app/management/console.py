@@ -47,8 +47,7 @@ from app.services.control import (
     publish_app,
     republish_all,
     republish_merchant,
-    rotate_legacy_secret,
-    rotate_v2_secret,
+    rotate_secret,
     serialize_app,
     serialize_merchant,
     update_app,
@@ -120,7 +119,6 @@ def _job_view(
         "id": job.id,
         "event_id": job.event_id,
         "event_type": job.event_type,
-        "mode": job.mode,
         "app_public_id": app.public_id if app else None,
         "app_name": app.name if app else "未知应用",
         "payment_id": job.payment_id,
@@ -160,7 +158,7 @@ def _merchant_app_push_view(log: AppPushLog, db: Session, merchant_id: int) -> d
         "id": log.id,
         "created_at": iso_utc(log.created_at),
         "mid": log.mid,
-        "legacy_type": log.legacy_type,
+        "channel_type": log.channel_type,
         "price_text": log.price_text,
         "timestamp_text": log.timestamp_text,
         "outcome": log.outcome,
@@ -629,7 +627,7 @@ def app_monitor_config(
     return {
         "app_id": app.id,
         "app_name": app.name,
-        "legacy_mid": app.legacy_mid,
+        "mid": app.mid,
         "gateway_host": config.gateway_host,
         "config_string": config.config_string,
         "qr_data_url": config.qr_data_url,
@@ -643,8 +641,7 @@ def app_credentials(
     db: Session = Depends(get_db),
 ):
     app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
-    legacy_key = decrypt_secret(app.legacy_key_enc) if app.legacy_key_enc else ""
-    v2_secret = decrypt_secret(app.v2_secret_enc) if app.v2_secret_enc else ""
+    key = decrypt_secret(app.key_enc) if app.key_enc else ""
     add_audit(
         db,
         action="app.credentials.view",
@@ -658,45 +655,22 @@ def app_credentials(
     db.commit()
     return {
         "app": serialize_app(db, app),
-        "legacy_mid": app.legacy_mid or "",
-        "legacy_key": legacy_key,
-        "v2_key_id": app.v2_key_id or "",
-        "v2_secret": v2_secret,
+        "mid": app.mid or "",
+        "key": key,
     }
 
 
-@router.post("/apps/{app_id}/rotate-legacy-secret")
-def rotate_app_legacy_secret(
-    app_id: int,
-    ctx: AuthContext = Depends(csrf_auth),
-    db: Session = Depends(get_db),
-):
-    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
-    secret = rotate_legacy_secret(db, app)
-    add_audit(
-        db,
-        action="app.rotate_legacy_secret",
-        actor_user_id=ctx.user.id,
-        merchant_id=app.merchant_id,
-        app_id=app.id,
-        target_type="app",
-        target_id=app.public_id,
-    )
-    db.commit()
-    return {"app": serialize_app(db, app), "legacy_key": secret}
-
-
-@router.post("/apps/{app_id}/rotate-v2-secret")
+@router.post("/apps/{app_id}/rotate-secret")
 def rotate_app_secret(
     app_id: int,
     ctx: AuthContext = Depends(csrf_auth),
     db: Session = Depends(get_db),
 ):
     app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
-    secret = rotate_v2_secret(db, app)
+    secret = rotate_secret(db, app)
     add_audit(
         db,
-        action="app.rotate_v2_secret",
+        action="app.rotate_secret",
         actor_user_id=ctx.user.id,
         merchant_id=app.merchant_id,
         app_id=app.id,
@@ -704,7 +678,7 @@ def rotate_app_secret(
         target_id=app.public_id,
     )
     db.commit()
-    return {"app": serialize_app(db, app), "secret": secret, "key_id": app.v2_key_id}
+    return {"app": serialize_app(db, app), "key": secret}
 
 
 def _serialize_channel(channel: ChannelAccount) -> dict:
@@ -712,7 +686,7 @@ def _serialize_channel(channel: ChannelAccount) -> dict:
         "id": channel.id,
         "code": channel.code,
         "display_name": channel.display_name,
-        "legacy_type": channel.legacy_type,
+        "channel_type": channel.channel_type,
         "provider": channel.provider,
         "enabled": channel.enabled,
         "fee_bps": channel.fee_bps,
@@ -1193,8 +1167,7 @@ def app_push_detail(
             "amount": payment.amount,
             "currency": payment.currency,
             "status": payment.status,
-            "legacy_type": payment.legacy_type,
-            "api_mode": payment.api_mode,
+            "channel_type": payment.channel_type,
             "notify_url": redact_notification_url(payment.notify_url),
             "notify_acknowledged": payment.notify_acknowledged,
             "paid_at": iso_utc(payment.paid_at),

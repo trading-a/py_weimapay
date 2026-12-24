@@ -10,7 +10,7 @@ from app.management import console as console_api
 from app.management.main import app as management_app
 from app.models import AuditLog, Merchant, Payment, User
 from app.services.auth import hash_password
-from conftest import legacy_create, login
+from conftest import create_order, login
 
 
 def _csrf(me: dict) -> dict[str, str]:
@@ -37,11 +37,11 @@ def test_owner_can_create_app_with_csrf_and_gateway_uses_it(management, gateway,
     assert "merchant:apps:manage" in me["permissions"]
     payload = {
         "name": "备用收款",
-        "legacy_mid": "20002",
-        "legacy_key": "brand-new-legacy-key-2026",
+        "mid": "20002",
+        "key": "brand-new-key-2026",
         "allowed_channels": ["wechat_qr"],
         "fee_bps": 30,
-        "legacy_timeout_minutes": 7,
+        "timeout_minutes": 7,
     }
     denied = management.post("/api/console/apps", json=payload)
     assert denied.status_code == 403
@@ -49,20 +49,20 @@ def test_owner_can_create_app_with_csrf_and_gateway_uses_it(management, gateway,
     created = management.post("/api/console/apps", json=payload, headers=_csrf(me))
     assert created.status_code == 200, created.text
     result = created.json()
-    assert result["app"]["legacy_mid"] == "20002"
-    assert result["secrets"]["legacy_key"] == "brand-new-legacy-key-2026"
-    assert result["secrets"]["v2_secret"].startswith("sk_")
+    assert result["app"]["mid"] == "20002"
+    assert result["secrets"]["key"] == "brand-new-key-2026"
+    assert "v2_secret" not in result["secrets"]
     new_credentials = {
         **data,
-        "legacy_mid": "20002",
-        "legacy_key": "brand-new-legacy-key-2026",
+        "mid": "20002",
+        "key": "brand-new-key-2026",
     }
-    created_order = legacy_create(gateway, new_credentials, "FROM-MGMT-APP")
+    created_order = create_order(gateway, new_credentials, "FROM-MGMT-APP")
     assert created_order.json()["code"] == 1, created_order.text
     assert created_order.json()["data"]["timeOut"] == 7
 
 
-def test_registration_and_legacy_platform_role_cannot_manage_merchants(management, data):
+def test_registration_and_platform_entry_role_cannot_manage_merchants(management, data):
     owner = login(management, data["merchant_email"], data["merchant_password"])
     with TestClient(management_app, base_url="http://127.0.0.1:8000") as newcomer:
         pending_me = _register(newcomer, "new-owner@test.local", "新申请商户")
@@ -81,8 +81,8 @@ def test_registration_and_legacy_platform_role_cannot_manage_merchants(managemen
     try:
         db.add(
             User(
-                email="legacy-platform@test.local",
-                password_hash=hash_password("Legacy@123456"),
+                email="platform-entry@test.local",
+                password_hash=hash_password("Entry@123456"),
                 display_name="旧平台管理员",
                 platform_role="admin",
                 status="active",
@@ -91,18 +91,18 @@ def test_registration_and_legacy_platform_role_cannot_manage_merchants(managemen
         db.commit()
     finally:
         db.close()
-    with TestClient(management_app, base_url="http://127.0.0.1:8000") as legacy_admin:
-        legacy_me = login(legacy_admin, "legacy-platform@test.local", "Legacy@123456")
-        assert legacy_me["is_platform"] is False
-        assert legacy_me["active_scope"]["type"] != "platform"
-        assert not any(permission.startswith("platform:") for permission in legacy_me["permissions"])
-        approved = legacy_admin.post(
+    with TestClient(management_app, base_url="http://127.0.0.1:8000") as entry_client:
+        entry_me = login(entry_client, "platform-entry@test.local", "Entry@123456")
+        assert entry_me["is_platform"] is False
+        assert entry_me["active_scope"]["type"] != "platform"
+        assert not any(permission.startswith("platform:") for permission in entry_me["permissions"])
+        approved = entry_client.post(
             f"/api/console/merchants/{merchant_id}/approve",
             json={"reason": "资料完整"},
-            headers=_csrf(legacy_me),
+            headers=_csrf(entry_me),
         )
         assert approved.status_code == 403
-        assert legacy_admin.get("/api/console/audit").status_code == 403
+        assert entry_client.get("/api/console/audit").status_code == 403
 
 
 def test_tenant_isolation_on_payment_detail(management, gateway, data):
@@ -121,8 +121,8 @@ def test_tenant_isolation_on_payment_detail(management, gateway, data):
             "/api/console/apps",
             json={
                 "name": "第二应用",
-                "legacy_mid": "30003",
-                "legacy_key": "second-legacy-key-2026",
+                "mid": "30003",
+                "key": "second-key-2026",
                 "allowed_channels": ["wechat_qr"],
             },
             headers=_csrf(second_me),
@@ -130,10 +130,10 @@ def test_tenant_isolation_on_payment_detail(management, gateway, data):
         assert app_result.status_code == 200, app_result.text
         other_credentials = {
             **data,
-            "legacy_mid": "30003",
-            "legacy_key": "second-legacy-key-2026",
+            "mid": "30003",
+            "key": "second-key-2026",
         }
-        created = legacy_create(gateway, other_credentials, "SECOND-TENANT-01")
+        created = create_order(gateway, other_credentials, "SECOND-TENANT-01")
         assert created.json()["code"] == 1, created.text
         order_no = created.json()["data"]["orderId"]
 
@@ -152,7 +152,7 @@ def test_tenant_isolation_on_payment_detail(management, gateway, data):
 
 
 def test_management_refund_calls_gateway_and_scope_stats(management, gateway, data, monkeypatch):
-    order = legacy_create(gateway, data, "MGMT-REFUND-01", price="10.00")
+    order = create_order(gateway, data, "MGMT-REFUND-01", price="10.00")
     assert order.json()["code"] == 1
     item = order.json()["data"]
     from urllib.parse import urlsplit

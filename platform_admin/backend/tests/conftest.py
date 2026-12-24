@@ -69,8 +69,8 @@ def env():
     with BusinessSession() as db:
         db.add_all(
             [
-                ChannelAccount(code="wechat_qr", display_name="微信支付", legacy_type=1, provider="test", enabled=True, sort_order=1),
-                ChannelAccount(code="alipay_qr", display_name="支付宝", legacy_type=2, provider="test", enabled=True, sort_order=2),
+                ChannelAccount(code="wechat_qr", display_name="微信支付", channel_type=1, provider="test", enabled=True, sort_order=1),
+                ChannelAccount(code="alipay_qr", display_name="支付宝", channel_type=2, provider="test", enabled=True, sort_order=2),
             ]
         )
         marker = User(

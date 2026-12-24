@@ -30,15 +30,13 @@ def upgrade() -> None:
     sa.Column('merchant_status', sa.String(length=20), nullable=False),
     sa.Column('app_name', sa.String(length=100), nullable=False),
     sa.Column('app_status', sa.String(length=16), nullable=False),
-    sa.Column('legacy_mid', sa.String(length=32), nullable=True),
-    sa.Column('v2_key_id', sa.String(length=64), nullable=True),
+    sa.Column('mid', sa.String(length=32), nullable=True),
     sa.Column('snapshot', sa.Text(), nullable=False),
     sa.Column('published_at', sa.DateTime(), nullable=False),
     sa.PrimaryKeyConstraint('app_id')
     )
     with op.batch_alter_table('ctl_app_publications', schema=None) as batch_op:
-        batch_op.create_index(batch_op.f('ix_ctl_app_publications_legacy_mid'), ['legacy_mid'], unique=False)
-        batch_op.create_index(batch_op.f('ix_ctl_app_publications_v2_key_id'), ['v2_key_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_ctl_app_publications_mid'), ['mid'], unique=False)
 
     op.create_table('ctl_apps',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -46,26 +44,23 @@ def upgrade() -> None:
     sa.Column('merchant_id', sa.Integer(), nullable=False),
     sa.Column('name', sa.String(length=100), nullable=False),
     sa.Column('status', sa.String(length=16), nullable=False),
-    sa.Column('legacy_mid', sa.String(length=32), nullable=True),
-    sa.Column('legacy_key_enc', sa.Text(), nullable=True),
-    sa.Column('v2_key_id', sa.String(length=64), nullable=True),
-    sa.Column('v2_secret_enc', sa.Text(), nullable=True),
+    sa.Column('mid', sa.String(length=32), nullable=True),
+    sa.Column('key_enc', sa.Text(), nullable=True),
     sa.Column('default_notify_url', sa.String(length=500), nullable=False),
     sa.Column('default_return_url', sa.String(length=500), nullable=False),
     sa.Column('allowed_domains', sa.Text(), nullable=False),
     sa.Column('allowed_query_ips', sa.Text(), nullable=False),
     sa.Column('allowed_channels', sa.String(length=300), nullable=False),
     sa.Column('fee_bps', sa.Integer(), nullable=False),
-    sa.Column('legacy_timeout_minutes', sa.Integer(), nullable=False),
+    sa.Column('timeout_minutes', sa.Integer(), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('updated_at', sa.DateTime(), nullable=False),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('public_id')
     )
     with op.batch_alter_table('ctl_apps', schema=None) as batch_op:
-        batch_op.create_index(batch_op.f('ix_ctl_apps_legacy_mid'), ['legacy_mid'], unique=True)
+        batch_op.create_index(batch_op.f('ix_ctl_apps_mid'), ['mid'], unique=True)
         batch_op.create_index(batch_op.f('ix_ctl_apps_merchant_id'), ['merchant_id'], unique=False)
-        batch_op.create_index(batch_op.f('ix_ctl_apps_v2_key_id'), ['v2_key_id'], unique=True)
 
     op.create_table('ctl_audit_logs',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -86,7 +81,7 @@ def upgrade() -> None:
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('code', sa.String(length=40), nullable=False),
     sa.Column('display_name', sa.String(length=60), nullable=False),
-    sa.Column('legacy_type', sa.Integer(), nullable=True),
+    sa.Column('channel_type', sa.Integer(), nullable=True),
     sa.Column('provider', sa.String(length=30), nullable=False),
     sa.Column('enabled', sa.Boolean(), nullable=False),
     sa.Column('fee_bps', sa.Integer(), nullable=False),
@@ -189,15 +184,12 @@ def downgrade() -> None:
 
     op.drop_table('ctl_audit_logs')
     with op.batch_alter_table('ctl_apps', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_ctl_apps_v2_key_id'))
         batch_op.drop_index(batch_op.f('ix_ctl_apps_merchant_id'))
-        batch_op.drop_index(batch_op.f('ix_ctl_apps_legacy_mid'))
+        batch_op.drop_index(batch_op.f('ix_ctl_apps_mid'))
 
     op.drop_table('ctl_apps')
     with op.batch_alter_table('ctl_app_publications', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_ctl_app_publications_v2_key_id'))
-        batch_op.drop_index(batch_op.f('ix_ctl_app_publications_legacy_mid'))
+        batch_op.drop_index(batch_op.f('ix_ctl_app_publications_mid'))
 
     op.drop_table('ctl_app_publications')
     # ### end Alembic commands ###
-

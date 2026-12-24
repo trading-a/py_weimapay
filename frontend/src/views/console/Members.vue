@@ -35,7 +35,7 @@ onMounted(load)
       <div><span class="eyebrow">People & access</span><h1>成员管理</h1><p>同一商户下的成员按角色获得权限。开发者管理接入，财务处理退款，所有者负责成员和商户设置。</p></div>
       <div class="actions"><button v-if="canManage" class="btn btn-primary btn-sm" @click="inviteOpen = true">＋ 添加成员</button></div>
     </div>
-    <div class="callout info" style="margin-bottom:16px"><span>i</span><div>添加成员前，对方需要先通过商户门户注册账号。这里的成员角色只作用于当前商户，不会获得平台运营后台权限；商户必须至少保留一个所有者。</div></div>
+    <div class="callout info" style="margin-bottom:16px"><span>i</span><div>添加成员前，对方需要先注册账号并记住注册邮箱。成员只会访问当前商户，角色决定能查看和管理哪些功能；商户必须至少保留一个所有者。</div></div>
     <section class="panel">
       <div class="panel-head"><div><h3>{{ auth.merchant?.name }} 的成员</h3><p>{{ items.length }} 位成员</p></div></div>
       <div class="data-table-wrap"><table class="data-table" v-loading="loading">
@@ -46,7 +46,7 @@ onMounted(load)
       </table></div>
     </section>
     <el-dialog v-model="inviteOpen" title="添加商户成员" width="420px">
-      <div class="field" style="margin-bottom:15px"><label>注册邮箱</label><input v-model="invite.email" class="field-input" type="email" placeholder="member@company.com" /><div class="hint">对方必须先自行注册账号，不会通过邮件发送默认密码。</div></div>
+            <div class="field" style="margin-bottom:15px"><label>注册邮箱</label><input v-model="invite.email" class="field-input" type="email" placeholder="member@company.com" /><div class="hint">对方必须先自行注册账号；系统不会通过邮件发送默认密码。</div></div>
       <div class="field"><label>角色</label><select v-model="invite.role" class="field-select"><option v-for="(label, key) in roleLabels" :key="key" :value="key">{{ label }}</option></select></div>
       <template #footer><button class="btn btn-ghost" @click="inviteOpen=false">取消</button><button class="btn btn-primary" style="margin-left:8px" @click="sendInvite">添加成员</button></template>
     </el-dialog>

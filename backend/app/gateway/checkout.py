@@ -20,7 +20,7 @@ from app.services.payments import (
     amount_text,
     confirm_payment,
     get_active_attempt,
-    legacy_return_url,
+    signed_return_url,
     pay_url,
     payment_for_checkout,
     serialize_attempt,
@@ -43,8 +43,8 @@ def _channels_for(payment: Payment, publication: AppPublication) -> list[dict]:
     channels = snapshot_of(publication).get("channels", [])
     if payment.channel:
         return [c for c in channels if c["code"] == payment.channel]
-    if payment.legacy_type:
-        return [c for c in channels if int(c.get("legacy_type") or 0) == payment.legacy_type]
+    if payment.channel_type:
+        return [c for c in channels if int(c.get("channel_type") or 0) == payment.channel_type]
     return channels
 
 
@@ -112,8 +112,8 @@ def start_checkout(
         if publication is None:
             raise AppError(404, "NOT_FOUND", "支付配置不存在")
         try:
-            if payment.legacy_type:
-                attempt = start_attempt(db, payment, publication, legacy_type=payment.legacy_type)
+            if payment.channel_type:
+                attempt = start_attempt(db, payment, publication, channel_type=payment.channel_type)
             else:
                 code = payment.channel or channel
                 if not code:
@@ -156,11 +156,8 @@ def simulate_success(token: str, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(payment)
     if payment.return_url:
-        if payment.api_mode == "legacy":
-            key = decrypt_secret(snapshot_of(publication).get("legacy_key_enc"))
-            target = legacy_return_url(payment, publication, key)
-        else:
-            target = payment.return_url
+        key = decrypt_secret(snapshot_of(publication).get("key_enc"))
+        target = signed_return_url(payment, publication, key)
         if target:
             return RedirectResponse(url=target, status_code=303)
     return RedirectResponse(url=f"/c/{token}?paid=1", status_code=303)

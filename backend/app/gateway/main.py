@@ -12,11 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from app.core.config import get_settings
 from app.core.db import engine
 from app.core.errors import AppError
-from app.gateway.api_v2 import router as v2_router
 from app.gateway.app_push import router as app_push_router
 from app.gateway.checkout import router as checkout_router
+from app.gateway.interface import router as interface_router
 from app.gateway.internal import router as internal_router
-from app.gateway.legacy import router as legacy_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("weimapay.gateway")
@@ -31,9 +30,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url="/openapi.json" if settings.enable_api_docs and not settings.production else None,
     )
-    app.include_router(legacy_router)
+    app.include_router(interface_router)
     app.include_router(app_push_router)
-    app.include_router(v2_router)
     app.include_router(checkout_router)
     app.include_router(internal_router)
 

@@ -25,13 +25,13 @@ class DownloadAsset:
     media_type: str
 
 
-# 文件名和下载地址沿用旧平台；这里只登记用途，三个文件本身保持原样。
+# 文件名和下载地址保持不变；这里只登记用途，三个文件本身保持原样。
 DOWNLOADS = (
     DownloadAsset(
         filename="budpay.apk",
         title="免签监控端",
         kind="安卓到账监控端",
-        description="安装在商户专用安卓手机上，监听微信、支付宝到账通知并向平台上报，是旧版接口的到账确认工具。",
+        description="安装在商户专用安卓手机上，接收微信、支付宝到账通知并向平台上报，用于到账确认。",
         version="21.3.9",
         media_type="application/vnd.android.package-archive",
     ),
@@ -39,16 +39,16 @@ DOWNLOADS = (
         filename="屏幕永亮.apk",
         title="屏幕永亮",
         kind="挂机辅助工具",
-        description="可选的屏幕常亮、CPU 唤醒工具，用于保持挂机手机运行；不参与平台验签和支付确认。",
+        description="可选的屏幕常亮、CPU 唤醒工具，用于保持挂机手机运行；不参与支付确认。",
         version="3.0.9.4",
         media_type="application/vnd.android.package-archive",
     ),
     DownloadAsset(
         filename="demo.zip",
         title="PHP 通用支付插件",
-        kind="旧版接入示例",
-        description="旧平台提供的 PHP 充值页、签名下单、同步返回和异步回调入账示例，供旧版接入参考。",
-        version="旧平台示例",
+        kind="接入示例",
+        description="PHP 充值页、下单、同步返回和异步通知示例，供接入参考。",
+        version="接入示例",
         media_type="application/zip",
     ),
 )

@@ -12,8 +12,8 @@ from app.core.db import SessionLocal
 from app.models import MerchantApp, NotificationAttempt, NotificationJob, Payment
 from app.services.control import update_app
 from app.services.notifications import run_worker_once
-from app.services.payments import legacy_state
-from conftest import legacy_create
+from app.services.payments import interface_state
+from conftest import create_order
 
 
 class CallbackHandler(BaseHTTPRequestHandler):
@@ -63,7 +63,7 @@ def _set_notify(data, url):
 
 
 def _create_and_pay(gateway, data, pay_id):
-    response = legacy_create(gateway, data, pay_id)
+    response = create_order(gateway, data, pay_id)
     assert response.json()["code"] == 1, response.text
     item = response.json()["data"]
     path = urlsplit(item["payUrl"]).path
@@ -72,9 +72,9 @@ def _create_and_pay(gateway, data, pay_id):
     return item
 
 
-def test_legacy_callback_delivery_ack_changes_state(gateway, data, callback_server):
+def test_interface_callback_delivery_ack_changes_state(gateway, data, callback_server):
     base_url, paths = callback_server
-    _set_notify(data, base_url + "/ok?from=legacy")
+    _set_notify(data, base_url + "/ok?from=callback")
     item = _create_and_pay(gateway, data, "CB-OK-0001")
     assert gateway.get("/pay/getOrder", params={"orderId": item["orderId"]}).json()["data"]["state"] == 2
     assert gateway.get("/pay/checkOrder", params={"orderId": item["orderId"]}).json()["code"] == 1
@@ -86,7 +86,7 @@ def test_legacy_callback_delivery_ack_changes_state(gateway, data, callback_serv
         payment = db.scalar(select(Payment).where(Payment.order_no == item["orderId"]))
         db.refresh(payment)
         assert payment.notify_acknowledged is True
-        assert legacy_state(payment) == 1
+        assert interface_state(payment) == 1
         job = db.scalar(select(NotificationJob).where(NotificationJob.payment_id == payment.id))
         assert job.status == "delivered"
         attempt = db.scalar(
@@ -98,14 +98,14 @@ def test_legacy_callback_delivery_ack_changes_state(gateway, data, callback_serv
         assert attempt.response_status == 200
         assert attempt.response_body == "success"
         assert "key=" not in attempt.request_url
-        assert data["legacy_key"] not in attempt.request_url
+        assert data["key"] not in attempt.request_url
         assert attempt.duration_ms >= 0
     finally:
         db.close()
     assert len(paths) == 1
     parsed = urlsplit(paths[0])
     query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-    assert query["from"] == "legacy"
+    assert query["from"] == "callback"
     assert query["payId"] == "CB-OK-0001"
     raw = (
         query["mid"]
@@ -114,13 +114,13 @@ def test_legacy_callback_delivery_ack_changes_state(gateway, data, callback_serv
         + query["type"]
         + query["price"]
         + query["reallyPrice"]
-        + data["legacy_key"]
+        + data["key"]
     )
     assert query["sign"] == hashlib.md5(raw.encode()).hexdigest()
     assert gateway.get("/pay/getOrder", params={"orderId": item["orderId"]}).json()["data"]["state"] == 1
 
 
-def test_legacy_callback_requires_exact_success_and_keeps_state_two(gateway, data, callback_server):
+def test_interface_callback_requires_exact_success_and_keeps_state_two(gateway, data, callback_server):
     base_url, paths = callback_server
     _set_notify(data, base_url + "/bad")
     item = _create_and_pay(gateway, data, "CB-BAD-0001")
@@ -131,7 +131,7 @@ def test_legacy_callback_requires_exact_success_and_keeps_state_two(gateway, dat
         payment = db.scalar(select(Payment).where(Payment.order_no == item["orderId"]))
         db.refresh(payment)
         assert payment.notify_acknowledged is False
-        assert legacy_state(payment) == 2
+        assert interface_state(payment) == 2
         job = db.scalar(select(NotificationJob).where(NotificationJob.payment_id == payment.id))
         assert job.status == "retrying"
         assert job.last_error == "商户未返回 success"

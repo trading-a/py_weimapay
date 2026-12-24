@@ -14,10 +14,9 @@
         <el-table-column label="应用" min-width="210">
           <template #default="{ row }"><b>{{ row.name }}</b><div class="sub">{{ row.merchant_name }} · {{ row.public_id }}</div></template>
         </el-table-column>
-        <el-table-column label="旧版接入号" width="150"><template #default="{ row }">{{ row.legacy_mid || '未设置' }}<div class="sub">{{ row.legacy_key_set ? '通信密钥已配置' : '未配置密钥' }}</div></template></el-table-column>
-        <el-table-column label="V1 接口" width="170"><template #default="{ row }">{{ row.v2_key_id || '未设置' }}<div class="sub">{{ row.v2_secret_set ? '密钥已配置' : '未配置密钥' }}</div></template></el-table-column>
+        <el-table-column label="接入号" width="150"><template #default="{ row }">{{ row.mid || '未设置' }}<div class="sub">{{ row.key_set ? '通信密钥已配置' : '未配置密钥' }}</div></template></el-table-column>
         <el-table-column label="可用渠道" min-width="170"><template #default="{ row }">{{ channelsOf(row) }}</template></el-table-column>
-        <el-table-column label="费率 / 有效期" width="140"><template #default="{ row }">{{ (row.fee_bps / 100).toFixed(2) }}%<div class="sub">{{ row.legacy_timeout_minutes }} 分钟</div></template></el-table-column>
+        <el-table-column label="费率 / 有效期" width="140"><template #default="{ row }">{{ (row.fee_bps / 100).toFixed(2) }}%<div class="sub">{{ row.timeout_minutes }} 分钟</div></template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.status === 'active' ? 'success' : 'info'">{{ row.status === 'active' ? '已启用' : '已停用' }}</el-tag></template></el-table-column>
         <el-table-column label="更新时间" width="175"><template #default="{ row }">{{ dateTime(row.updated_at) }}</template></el-table-column>
         <el-table-column label="经营数据" width="120" fixed="right"><template #default="{ row }"><router-link :to="{ path: '/payment/payments', query: { merchant_id: String(row.merchant_id), app: row.public_id } }" style="color: #287052">查看该应用</router-link></template></el-table-column>

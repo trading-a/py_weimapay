@@ -53,7 +53,7 @@
           <template #default="{ row }">{{ row.app_name }}<div class="sub">{{ row.merchant_name }} · mid {{ row.mid || '—' }}</div></template>
         </el-table-column>
         <el-table-column label="上报内容" min-width="145">
-          <template #default="{ row }"><b>{{ legacyChannelLabel(row.legacy_type) }} ¥{{ cents(row.price_text) }}</b><div class="sub">{{ row.request_method }} · t={{ row.timestamp_text || '—' }}</div></template>
+          <template #default="{ row }"><b>{{ channelTypeLabel(row.channel_type) }} ¥{{ cents(row.price_text) }}</b><div class="sub">{{ row.request_method }} · t={{ row.timestamp_text || '—' }}</div></template>
         </el-table-column>
         <el-table-column label="处理结果" width="135">
           <template #default="{ row }"><el-tag :type="outcomeMeta[row.outcome]?.type || 'info'">{{ outcomeMeta[row.outcome]?.label || row.outcome }}</el-tag></template>
@@ -101,7 +101,7 @@
             <el-descriptions-item label="来源 IP">{{ detail.client_ip || '—' }}</el-descriptions-item>
             <el-descriptions-item label="处理耗时">{{ detail.duration_ms }} ms</el-descriptions-item>
             <el-descriptions-item label="应用 / 商户">{{ detail.app_name }} / {{ detail.merchant_name }}</el-descriptions-item>
-            <el-descriptions-item label="上报渠道">{{ legacyChannelLabel(detail.legacy_type) }}（type={{ detail.legacy_type ?? '—' }}）</el-descriptions-item>
+            <el-descriptions-item label="上报渠道">{{ channelTypeLabel(detail.channel_type) }}（type={{ detail.channel_type ?? '—' }}）</el-descriptions-item>
             <el-descriptions-item label="上报金额">¥{{ cents(detail.price_text) }}</el-descriptions-item>
             <el-descriptions-item label="上报时间戳 t">{{ detail.timestamp_text || '—' }}</el-descriptions-item>
             <el-descriptions-item label="响应码">{{ detail.response_code }}</el-descriptions-item>
@@ -130,7 +130,7 @@
           <div class="packet-card">
             <h4>平台响应</h4>
             <div class="packet-block"><label>HTTP 200 · 业务响应体</label><pre>{{ prettyJson(detail.response.body) }}</pre></div>
-            <p class="muted small">旧版 AppPush 协议业务失败也返回 HTTP 200，请以响应体 <span class="mono">code</span> 和 <span class="mono">msg</span> 判断是否成功。</p>
+            <p class="muted small">AppPush 协议业务失败也返回 HTTP 200，请以响应体 <span class="mono">code</span> 和 <span class="mono">msg</span> 判断是否成功。</p>
           </div>
 
           <div v-if="detail.payment" class="packet-card">
@@ -138,7 +138,7 @@
             <el-descriptions :column="3" border size="small">
               <el-descriptions-item label="支付状态">{{ detail.payment.status }}</el-descriptions-item>
               <el-descriptions-item label="金额">¥{{ (detail.payment.amount / 100).toFixed(2) }} {{ detail.payment.currency }}</el-descriptions-item>
-              <el-descriptions-item label="支付方式">{{ legacyChannelLabel(detail.payment.legacy_type) }}</el-descriptions-item>
+              <el-descriptions-item label="支付方式">{{ channelTypeLabel(detail.payment.channel_type) }}</el-descriptions-item>
               <el-descriptions-item label="支付时间">{{ dateTime(detail.payment.paid_at) }}</el-descriptions-item>
               <el-descriptions-item label="商户通知确认">{{ detail.payment.notify_acknowledged ? '已确认' : '尚未确认' }}</el-descriptions-item>
               <el-descriptions-item label="通知地址">{{ detail.payment.notify_url || '未配置' }}</el-descriptions-item>
@@ -150,7 +150,6 @@
             <el-descriptions :column="3" border size="small">
               <el-descriptions-item label="通知任务 #">{{ detail.notification.id }}</el-descriptions-item>
               <el-descriptions-item label="事件">{{ detail.notification.event_type }}</el-descriptions-item>
-              <el-descriptions-item label="通知方式">{{ detail.notification.mode === 'legacy' ? '旧版 GET' : 'V1 Webhook' }}</el-descriptions-item>
               <el-descriptions-item label="当前状态"><el-tag :type="tagType(detail.notification.status)">{{ notifyStatus[detail.notification.status] || detail.notification.status }}</el-tag></el-descriptions-item>
               <el-descriptions-item label="本轮尝试">{{ detail.notification.attempts }} 次</el-descriptions-item>
               <el-descriptions-item label="最近响应">{{ detail.notification.last_error || (detail.notification.last_http_status ? `HTTP ${detail.notification.last_http_status}` : '—') }}</el-descriptions-item>
@@ -209,7 +208,7 @@ function cents(text: string) {
   const value = Number(text)
   return Number.isFinite(value) ? value.toFixed(2) : (text || '—')
 }
-function legacyChannelLabel(value: number | null | undefined) {
+function channelTypeLabel(value: number | null | undefined) {
   return ({ 1: '微信支付', 2: '支付宝', 4: 'QQ 钱包' } as Record<number, string>)[Number(value)] || '未知渠道'
 }
 function prettyJson(value: unknown): string {

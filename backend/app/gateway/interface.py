@@ -17,9 +17,9 @@ from app.models import AppPublication
 from app.services.payments import (
     assert_payable,
     create_payment,
-    get_publication_by_legacy_mid,
-    legacy_fields,
-    legacy_return_url,
+    get_publication_by_mid,
+    payment_fields,
+    signed_return_url,
     money_from_decimal,
     pay_url,
     payment_by_order_no,
@@ -30,7 +30,7 @@ from app.services.payments import (
 router = APIRouter()
 
 
-def old_error(message: str, code: int = -1) -> JSONResponse:
+def interface_error(message: str, code: int = -1) -> JSONResponse:
     return JSONResponse({"code": code, "msg": message})
 
 
@@ -87,7 +87,7 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
     try:
         params = await _read_params(request)
     except ValueError as exc:
-        return old_error(str(exc))
+        return interface_error(str(exc))
     mid = (params.get("mid") or "").strip()
     pay_id = params.get("payId") or ""
     param = params.get("param") or ""
@@ -95,27 +95,27 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
     price_text = params.get("price") or ""
     supplied = (params.get("sign") or "").lower()
     if not mid or not pay_id:
-        return old_error("请传入商户号和商户订单号")
+        return interface_error("请传入商户号和商户订单号")
     if not supplied:
-        return old_error("请传入签名")
-    publication = get_publication_by_legacy_mid(db, mid)
+        return interface_error("请传入签名")
+    publication = get_publication_by_mid(db, mid)
     if publication is None or publication.app_status != "active":
-        return old_error("商户不存在或商户状态异常！", -6)
+        return interface_error("商户不存在或商户状态异常！", -6)
     snap = snapshot_of(publication)
-    key = decrypt_secret(snap.get("legacy_key_enc"))
+    key = decrypt_secret(snap.get("key_enc"))
     expected = _md5_signature(mid + pay_id + param + type_text + price_text + key)
     if not hmac.compare_digest(supplied, expected):
-        return old_error("签名错误")
+        return interface_error("签名错误")
     try:
-        legacy_type = int(type_text)
+        channel_type = int(type_text)
     except ValueError:
-        return old_error("支付方式错误")
-    if legacy_type not in {1, 2, 4}:
-        return old_error("支付方式错误")
+        return interface_error("支付方式错误")
+    if channel_type not in {1, 2, 4}:
+        return interface_error("支付方式错误")
     try:
         amount = money_from_decimal(price_text)
     except AppError as exc:
-        return old_error(exc.message)
+        return interface_error(exc.message)
     try:
         assert_payable(publication)
         payment = create_payment(
@@ -125,25 +125,24 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
             amount=amount,
             currency="CNY",
             description=param[:200],
-            api_mode="legacy",
-            legacy_type=legacy_type,
+            channel_type=channel_type,
             param=param,
             notify_url=params.get("notifyUrl") or "",
             return_url=params.get("returnUrl") or "",
-            expires_in=int(snap.get("legacy_timeout_minutes", 5)) * 60,
+            expires_in=int(snap.get("timeout_minutes", 5)) * 60,
         )
         db.commit()
     except AppError as exc:
         db.rollback()
         if exc.code == "ORDER_NO_EXISTS":
-            return old_error("商户订单号已存在")
-        return old_error(exc.message)
+            return interface_error("商户订单号已存在")
+        return interface_error(exc.message)
     except Exception:
         db.rollback()
         raise
     if params.get("isHtml") == "1":
         return RedirectResponse(url=pay_url(payment), status_code=302)
-    return JSONResponse({"code": 1, "msg": "成功", "data": legacy_fields(payment, publication)})
+    return JSONResponse({"code": 1, "msg": "成功", "data": payment_fields(payment, publication)})
 
 
 @router.api_route("/pay/getOrder", methods=["GET", "POST"])
@@ -153,12 +152,12 @@ async def get_order(request: Request, db: Session = Depends(get_db)):
         params = await _read_params(request)
         payment, publication, snap = _get_order_payment(db, params)
     except ValueError as exc:
-        return old_error(str(exc))
+        return interface_error(str(exc))
     except AppError as exc:
-        return old_error(exc.message)
+        return interface_error(exc.message)
     if not _query_allowed(request, publication, snap):
-        return old_error("来源地址未授权")
-    return JSONResponse({"code": 1, "msg": "成功", "data": legacy_fields(payment, publication)})
+        return interface_error("来源地址未授权")
+    return JSONResponse({"code": 1, "msg": "成功", "data": payment_fields(payment, publication)})
 
 
 @router.api_route("/pay/checkOrder", methods=["GET", "POST"])
@@ -168,27 +167,27 @@ async def check_order(request: Request, db: Session = Depends(get_db)):
         params = await _read_params(request)
         payment, publication, snap = _get_order_payment(db, params)
     except ValueError as exc:
-        return old_error(str(exc))
+        return interface_error(str(exc))
     except AppError as exc:
-        return old_error(exc.message)
+        return interface_error(exc.message)
     if not _query_allowed(request, publication, snap):
-        return old_error("来源地址未授权")
+        return interface_error("来源地址未授权")
     if payment.status != "succeeded":
         if payment.status in {"failed", "canceled", "expired"}:
-            return old_error("订单已过期")
-        return old_error("订单未支付")
-    key = decrypt_secret(snap.get("legacy_key_enc"))
+            return interface_error("订单已过期")
+        return interface_error("订单未支付")
+    key = decrypt_secret(snap.get("key_enc"))
     return JSONResponse(
         {
             "code": 1,
             "msg": "成功",
-            "data": legacy_return_url(payment, publication, key),
+            "data": signed_return_url(payment, publication, key),
         }
     )
 
 
 @router.get("/pay/payinfo")
-def pay_info(orderId: str, db: Session = Depends(get_db)):  # noqa: N803 - legacy query name
+def pay_info(orderId: str, db: Session = Depends(get_db)):  # noqa: N803 - protocol query name
     try:
         payment = payment_by_order_no(db, orderId)
     except AppError:

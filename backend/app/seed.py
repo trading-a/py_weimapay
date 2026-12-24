@@ -36,8 +36,8 @@ DEV_MERCHANT_EMAIL = "merchant@weimapay.local"
 DEV_MERCHANT_PASSWORD = "Merchant@123456"
 DEV_PLATFORM_ENTRY_EMAIL = "admin@weimapay.local"
 DEV_PLATFORM_ENTRY_PASSWORD = "Admin@123456"
-DEV_LEGACY_MID = "10001"
-DEV_LEGACY_KEY = "demoLegacyKey2026ChangeMe"
+DEV_MID = "10001"
+DEV_KEY = "demoKey2026ChangeMe"
 
 
 def seed_dev() -> None:
@@ -51,13 +51,13 @@ def seed_dev() -> None:
             ("wechat_qr", "微信支付", 1, 1),
             ("alipay_qr", "支付宝", 2, 2),
         ]
-        for code, display, legacy_type, order in channels:
+        for code, display, channel_type, order in channels:
             if db.scalar(select(ChannelAccount).where(ChannelAccount.code == code)) is None:
                 db.add(
                     ChannelAccount(
                         code=code,
                         display_name=display,
-                        legacy_type=legacy_type,
+                        channel_type=channel_type,
                         provider="test",
                         enabled=True,
                         fee_bps=0,
@@ -136,14 +136,14 @@ def seed_dev() -> None:
                 merchant.id,
                 {
                     "name": "主站收款",
-                    "legacy_mid": DEV_LEGACY_MID,
-                    "legacy_key": DEV_LEGACY_KEY,
+                    "mid": DEV_MID,
+                    "key": DEV_KEY,
                     "allowed_channels": "wechat_qr,alipay_qr",
                     "fee_bps": 38,
-                    "legacy_timeout_minutes": 5,
+                    "timeout_minutes": 5,
                 },
             )
-            app.legacy_key_enc = encrypt_secret(DEV_LEGACY_KEY)
+            app.key_enc = encrypt_secret(DEV_KEY)
             publish_app(db, app)
             db.commit()
 
@@ -155,6 +155,7 @@ def seed_dev() -> None:
                 created = now_utc() - timedelta(days=day, hours=2 + rng.random() * 6)
                 amount = rng.choice([990, 1990, 2990, 5900, 9900, 12900])
                 channel = channels_pool[day % 2]
+                channel_type = 1 if channel == "wechat_qr" else 2
                 payment = create_payment(
                     db,
                     publication,
@@ -162,8 +163,8 @@ def seed_dev() -> None:
                     amount=amount,
                     currency="CNY",
                     description="示例订单 · 数字会员",
-                    api_mode="v2",
                     channel=channel,
+                    channel_type=channel_type,
                     expires_in=1800,
                 )
                 db.flush()
@@ -190,8 +191,8 @@ def seed_dev() -> None:
                 amount=6600,
                 currency="CNY",
                 description="等待付款的示例订单",
-                api_mode="v2",
                 channel="alipay_qr",
+                channel_type=2,
             )
             expired_payment = create_payment(
                 db,
@@ -200,8 +201,8 @@ def seed_dev() -> None:
                 amount=4500,
                 currency="CNY",
                 description="已取消的示例订单",
-                api_mode="v2",
                 channel="wechat_qr",
+                channel_type=1,
             )
             close_payment(db, expired_payment)
         db.commit()
@@ -209,7 +210,7 @@ def seed_dev() -> None:
         print(f"商户管理员  {DEV_MERCHANT_EMAIL} / {DEV_MERCHANT_PASSWORD}")
         print(f"平台管理入口账号  {DEV_PLATFORM_ENTRY_EMAIL} / {DEV_PLATFORM_ENTRY_PASSWORD}（不在商户后端授予平台权限）")
         print(f"待审核商户  pending@weimapay.local / Pending@123456")
-        print(f"示例商户旧接口 mid={DEV_LEGACY_MID} key={DEV_LEGACY_KEY}")
+        print(f"示例商户接口 mid={DEV_MID} key={DEV_KEY}")
         print("测试渠道不会产生真实扣款。")
     except Exception:
         db.rollback()

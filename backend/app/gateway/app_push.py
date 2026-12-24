@@ -15,12 +15,12 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.timeutil import now_utc
-from app.gateway.legacy import _read_params
+from app.gateway.interface import _read_params
 from app.models import AppPublication, AppPushLog, NotificationJob, Payment
 from app.services.payments import (
     ACTIVE_PAYMENT_STATUSES,
     confirm_payment,
-    get_publication_by_legacy_mid,
+    get_publication_by_mid,
     money_from_decimal,
     snapshot_of,
 )
@@ -28,7 +28,7 @@ from app.services.payments import (
 router = APIRouter()
 
 
-def _legacy_response(code: int, message: str) -> JSONResponse:
+def _interface_response(code: int, message: str) -> JSONResponse:
     # 兼容旧 APK：旧网关业务错误也返回 HTTP 200，使用 code=-1 表示失败。
     return JSONResponse({"code": code, "msg": message, "data": None})
 
@@ -77,9 +77,9 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
     timestamp_text = str(params.get("t") or "")
     supplied_sign = str(params.get("sign") or "").lower()
     try:
-        legacy_type = int(type_text)
+        channel_type = int(type_text)
     except (TypeError, ValueError):
-        legacy_type = None
+        channel_type = None
 
     publication: AppPublication | None = None
     merchant_id: int | None = None
@@ -96,15 +96,15 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
         elif not mid:
             outcome, message = "merchant_not_found", "商户号不存在"
         else:
-            publication = get_publication_by_legacy_mid(db, mid)
+            publication = get_publication_by_mid(db, mid)
             if publication is None:
                 outcome, message = "merchant_not_found", "商户号不存在"
             else:
                 merchant_id = publication.merchant_id
                 app_id = publication.app_id
-                legacy_key = decrypt_secret(snapshot_of(publication).get("legacy_key_enc"))
+                key = decrypt_secret(snapshot_of(publication).get("key_enc"))
                 expected = hashlib.md5(
-                    (type_text + price_text + timestamp_text + legacy_key).encode("utf-8")
+                    (type_text + price_text + timestamp_text + key).encode("utf-8")
                 ).hexdigest()
                 if not supplied_sign or not hmac.compare_digest(supplied_sign, expected):
                     outcome, message = "signature_invalid", "签名校验不通过"
@@ -114,7 +114,7 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
                         outcome, message = "invalid_params", "时间戳无效"
                     elif abs(int(time.time()) - pushed_at) > get_settings().app_push_timestamp_tolerance_seconds:
                         outcome, message = "timestamp_invalid", "时间戳超出允许范围"
-                    elif legacy_type not in {1, 2, 4}:
+                    elif channel_type not in {1, 2, 4}:
                         outcome, message = "invalid_params", "支付方式错误"
                     else:
                         try:
@@ -127,7 +127,7 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
                                 .where(
                                     Payment.app_id == publication.app_id,
                                     Payment.amount == amount,
-                                    Payment.legacy_type == legacy_type,
+                                    Payment.channel_type == channel_type,
                                     Payment.status.in_(list(ACTIVE_PAYMENT_STATUSES)),
                                 )
                                 .order_by(Payment.id.asc())
@@ -164,7 +164,7 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
     db.add(
         AppPushLog(
             mid=mid[:80],
-            legacy_type=legacy_type,
+            channel_type=channel_type,
             price_text=price_text[:32],
             timestamp_text=timestamp_text[:32],
             outcome=outcome,
@@ -187,7 +187,7 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
         )
     )
     db.commit()
-    return _legacy_response(response_code, message)
+    return _interface_response(response_code, message)
 
 
 @router.get("/appHeart")
@@ -198,13 +198,13 @@ async def app_heart(request: Request, db: Session = Depends(get_db)):
     except Exception as exc:
         return JSONResponse(str(exc)[:500])
     mid = str(params.get("id") or "").strip()
-    publication = get_publication_by_legacy_mid(db, mid) if mid else None
+    publication = get_publication_by_mid(db, mid) if mid else None
     if publication is None:
         return JSONResponse("无商户号！")
-    legacy_key = decrypt_secret(snapshot_of(publication).get("legacy_key_enc"))
+    key = decrypt_secret(snapshot_of(publication).get("key_enc"))
     timestamp_text = str(params.get("t") or "")
     supplied_sign = str(params.get("sign") or "").lower()
-    expected = hashlib.md5((timestamp_text + legacy_key).encode("utf-8")).hexdigest()
+    expected = hashlib.md5((timestamp_text + key).encode("utf-8")).hexdigest()
     if not supplied_sign or not hmac.compare_digest(supplied_sign, expected):
         return JSONResponse("签名校验不通过")
     pushed_at = _timestamp_seconds(timestamp_text)

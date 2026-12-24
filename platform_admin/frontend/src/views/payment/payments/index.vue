@@ -28,7 +28,7 @@
         <el-table-column label="支付单 / 商户订单" min-width="215">
           <template #default="{ row }"><b>{{ row.order_no }}</b><div class="sub">{{ row.merchant_order_no }} · {{ row.merchant_name }}</div></template>
         </el-table-column>
-        <el-table-column label="应用与方式" min-width="170"><template #default="{ row }">{{ row.app_name }}<div class="sub">{{ channelLabel(row.channel) }} · {{ row.api_mode === 'legacy' ? '旧版接口' : '新接口' }}</div></template></el-table-column>
+        <el-table-column label="应用与渠道" min-width="170"><template #default="{ row }">{{ row.app_name }}<div class="sub">{{ channelLabel(row.channel) }}</div></template></el-table-column>
         <el-table-column label="金额" width="100" align="right"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
         <el-table-column label="已退" width="90" align="right"><template #default="{ row }">{{ row.refunded_amount ? money(row.refunded_amount) : '—' }}</template></el-table-column>
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="tagType(row.status)">{{ paymentStatus[row.status] || row.status }}</el-tag></template></el-table-column>
@@ -48,7 +48,6 @@
           <el-descriptions-item label="已退款">{{ money(detail.data.refunded_amount) }}</el-descriptions-item>
           <el-descriptions-item label="商户订单号">{{ detail.data.merchant_order_no }}</el-descriptions-item>
           <el-descriptions-item label="渠道">{{ channelLabel(detail.data.channel) }}</el-descriptions-item>
-          <el-descriptions-item label="接入方式">{{ detail.data.api_mode === 'legacy' ? '旧版接口' : 'V1 接口' }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ dateTime(detail.data.created_at) }}</el-descriptions-item>
           <el-descriptions-item label="支付时间">{{ dateTime(detail.data.paid_at) }}</el-descriptions-item>
           <el-descriptions-item label="通知确认">{{ detail.data.notify_acknowledged ? '已确认' : '未确认' }}</el-descriptions-item>

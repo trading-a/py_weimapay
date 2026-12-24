@@ -179,10 +179,10 @@ onBeforeUnmount(clearPreview)
 <template>
   <div class="qr-page">
     <div class="page-head">
-      <div><span class="eyebrow">QR asset library</span><h1>二维码管理</h1><p>当前范围：{{ scope.scopeLabel }}。每张二维码只属于一个应用，集中维护图片、金额类型和识别内容。</p></div>
+      <div><span class="eyebrow">QR asset library</span><h1>二维码管理</h1><p>当前范围：{{ scope.scopeLabel }}。每张二维码只属于一个应用，集中维护图片、金额和识别内容。</p></div>
       <div class="actions"><button v-if="canManage" class="btn btn-primary btn-sm" :disabled="scope.selectedApp?.status === 'disabled'" :title="scope.selectedApp?.status === 'disabled' ? '停用应用不能新增二维码' : ''" @click="openCreate">＋ 新增二维码</button></div>
     </div>
-    <div class="callout info" style="margin-bottom:16px"><span>i</span><div>二维码作为展示与运营资产管理。识别结果和 OCR 文字只供核对，<strong>平台不会用截图 OCR 或二维码内容自动确认到账</strong>；支付状态仍以正式渠道验签结果或查询为准。</div></div>
+    <div class="callout info" style="margin-bottom:16px"><span>i</span><div>二维码和识别结果只用于展示、管理和核对，<strong>不会改变订单的支付状态</strong>；是否到账以支付渠道确认的结果为准。</div></div>
     <div class="qr-summary">
       <div><span>全部二维码</span><b>{{ summary.total }}</b></div>
       <div><span>启用中</span><b>{{ summary.active }}</b></div>
@@ -223,7 +223,7 @@ onBeforeUnmount(clearPreview)
               <template v-else-if="qr.decoded_text"><small>自动解析</small><code :title="qr.decoded_text">{{ qr.decoded_text }}</code></template>
               <template v-else><small>二维码内容</small><span class="not-recognized">尚未识别，可编辑手动填写</span></template>
             </div>
-            <div class="qr-ocr" v-if="qr.ocr_text"><span>OCR</span><p :title="qr.ocr_text">{{ qr.ocr_text }}</p></div>
+            <div class="qr-ocr" v-if="qr.ocr_text"><span>文字识别</span><p :title="qr.ocr_text">{{ qr.ocr_text }}</p></div>
             <div class="qr-actions" v-if="canManage">
               <button class="btn btn-ghost btn-sm" @click="openEdit(qr)">编辑</button>
               <button class="btn btn-quiet btn-sm" :disabled="busyId === qr.id" @click="recognize(qr)">{{ busyId === qr.id ? '识别中…' : '重新识别' }}</button>
@@ -232,7 +232,7 @@ onBeforeUnmount(clearPreview)
             </div>
           </div>
         </article>
-        <div v-if="!loading && !items.length" class="empty qr-empty"><strong>还没有二维码</strong>当前范围“{{ scope.scopeLabel }}”内没有匹配的二维码。上传图片后自动解析内容并尝试 OCR。</div>
+        <div v-if="!loading && !items.length" class="empty qr-empty"><strong>还没有二维码</strong>当前范围“{{ scope.scopeLabel }}”内没有匹配的二维码。上传图片后会自动解析内容并尝试识别图片里的文字。</div>
       </div>
     </section>
 
@@ -250,12 +250,12 @@ onBeforeUnmount(clearPreview)
               <button type="button" class="btn btn-ghost btn-sm" @click="fileInput?.click()">{{ selectedFile ? '更换图片' : '选择图片' }}</button>
               <span class="muted">{{ selectedFile ? selectedFile.name : '支持 PNG、JPEG、WebP，最大 2MB' }}</span>
               <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="onFileChange" />
-              <small class="muted">上传后自动解析二维码内容并调用 OCR 服务。</small>
+              <small class="muted">上传后会自动识别二维码内容，并尝试识别图片里的文字。</small>
             </div>
           </div>
         </div>
         <div class="field"><label>二维码名称 *</label><input v-model="form.name" class="field-input" maxlength="100" placeholder="例如：门店微信收款码" /></div>
-        <div class="field"><label>所属应用 *</label><select v-model="form.app_owner" class="field-select" :disabled="!editingId && Boolean(scope.selectedPublicId)"><option value="" disabled>请选择所属应用</option><option v-for="app in scope.apps" :key="app.public_id" :value="app.public_id" :disabled="app.status === 'disabled' && (!editingId || app.public_id !== editingOwner)">{{ app.name }}{{ app.status === 'disabled' ? '（已停用）' : '' }}</option></select><div class="hint">每张二维码只归属一个应用；修改归属会记录审计。</div></div>
+        <div class="field"><label>所属应用 *</label><select v-model="form.app_owner" class="field-select" :disabled="!editingId && Boolean(scope.selectedPublicId)"><option value="" disabled>请选择所属应用</option><option v-for="app in scope.apps" :key="app.public_id" :value="app.public_id" :disabled="app.status === 'disabled' && (!editingId || app.public_id !== editingOwner)">{{ app.name }}{{ app.status === 'disabled' ? '（已停用）' : '' }}</option></select><div class="hint">每张二维码只归属一个应用；修改归属会留下操作记录。</div></div>
         <div class="field"><label>支付渠道</label><select v-model="form.channel" class="field-select"><option v-for="c in channels" :key="c.code" :value="c.code">{{ c.display_name }}</option></select></div>
         <div class="field"><label>金额类型</label><select v-model="form.amount_mode" class="field-select"><option value="any">不限金额</option><option value="fixed">固定金额</option></select></div>
         <div class="field" v-if="form.amount_mode === 'fixed'"><label>固定金额（元）</label><input v-model="form.fixed_amount_yuan" class="field-input" inputmode="decimal" placeholder="0.00" /></div>

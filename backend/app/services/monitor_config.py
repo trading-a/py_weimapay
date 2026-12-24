@@ -43,11 +43,11 @@ def _gateway_host() -> str:
 
 
 def build_monitor_config(app: MerchantApp) -> MonitorConfig:
-    if not app.legacy_mid or not app.legacy_key_enc:
-        raise conflict("请先配置旧版接入号和通信密钥")
+    if not app.mid or not app.key_enc:
+        raise conflict("请先配置接入号和通信密钥")
     host = _gateway_host()
-    key = decrypt_secret(app.legacy_key_enc)
-    text = f"{host}/{key}/{app.legacy_mid}"
+    key = decrypt_secret(app.key_enc)
+    text = f"{host}/{key}/{app.mid}"
     image = qrcode.make(text)
     output = io.BytesIO()
     image.save(output, format="PNG")

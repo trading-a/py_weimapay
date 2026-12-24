@@ -35,7 +35,7 @@ const scope = useScopedLoader(load)
 <template>
   <div>
     <div class="page-head">
-      <div><span class="eyebrow">Payments ledger</span><h1>支付订单</h1><p>当前范围：{{ scope.scopeLabel }}。每一笔订单都保留原始金额、渠道尝试、通知确认和退款记录，只有已支付状态计入成功收款。</p></div>
+      <div><span class="eyebrow">Payments ledger</span><h1>支付订单</h1><p>当前范围：{{ scope.scopeLabel }}。每一笔订单都保留原始金额、支付方式、通知状态和退款记录，只有已支付状态计入成功收款。</p></div>
     </div>
     <section class="panel">
       <div class="toolbar">
@@ -62,7 +62,7 @@ const scope = useScopedLoader(load)
           <tbody>
             <tr v-for="p in items" :key="p.id" class="clickable" @click="go(p.id)">
               <td><b class="mono" style="font-size:12px">{{ p.order_no }}</b><span class="cell-sub">{{ p.merchant_order_no }}</span></td>
-              <td><b style="font-weight:600">{{ p.app_name }}</b><span class="cell-sub">{{ channelName(p.channel) }} · {{ p.api_mode === 'legacy' ? '旧版接口' : '新接口' }} · {{ p.merchant_name }}</span></td>
+              <td><b style="font-weight:600">{{ p.app_name }}</b><span class="cell-sub">{{ channelName(p.channel) }} · {{ p.merchant_name }}</span></td>
               <td class="num strong">{{ money(p.amount) }}</td>
               <td class="num muted">{{ p.refunded_amount ? money(p.refunded_amount) : '—' }}</td>
               <td><span class="tag" :class="statusClass(p.status)">{{ paymentStatus[p.status] || p.status }}</span></td>

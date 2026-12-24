@@ -16,7 +16,7 @@ def test_management_frontend_single_port_and_route_boundaries(tmp_path):
 
     app = create_app(frontend_dist=dist)
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
-        for spa_path in ("/", "/console", "/docs/legacy-api", "/downloads", "/console/payments/example"):
+        for spa_path in ("/", "/console", "/docs/api", "/downloads", "/console/payments/example"):
             response = client.get(spa_path)
             assert response.status_code == 200
             assert response.text == index_html
@@ -34,7 +34,7 @@ def test_management_frontend_single_port_and_route_boundaries(tmp_path):
 
         assert client.get("/api").status_code == 404
         assert client.get("/api/").status_code == 404
-        assert client.get("/api/v1/missing").status_code == 404
+        assert client.get("/api/missing").status_code == 404
         assert client.get("/healthz/extra").status_code == 404
         assert client.get("/readyz/extra").status_code == 404
         assert client.get("/assets/missing.js").status_code == 404

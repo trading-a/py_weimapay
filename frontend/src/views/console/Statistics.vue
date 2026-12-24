@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
 import { useScopedLoader } from '../../composables/useScopedLoader'
-import { channelName, money, paymentStatus, statusClass } from '../../utils/format'
+import { channelName, money, paymentStatus, statusClass, timezoneLabel } from '../../utils/format'
 
 const data = ref<any>(null)
 const loading = ref(false)
@@ -45,7 +45,7 @@ onMounted(async () => {
 <template>
   <div v-loading="loading" class="stats-page">
     <div class="page-head">
-      <div><span class="eyebrow">Business intelligence</span><h1>数据统计</h1><p>按成功收款和退款的实际发生时间统计，用 {{ data?.range?.timezone || 'Asia/Shanghai' }} 自然日汇总。创建单的状态分布单独展示，避免把待付款、退款和失败混入收入。</p></div>
+    <div><span class="eyebrow">Business intelligence</span><h1>数据统计</h1><p>按成功收款和退款的实际发生时间统计，数据按{{ timezoneLabel(data?.range?.timezone) }}自然日汇总。支付单状态单独展示，不把待付款、退款和失败混入收入。</p></div>
     </div>
 
     <div class="filter-bar panel-flat">
@@ -96,7 +96,7 @@ onMounted(async () => {
         </section>
 
         <section class="panel channel-panel">
-          <div class="panel-head"><div><h3>渠道贡献</h3><p>成功收款金额占比</p></div></div>
+        <div class="panel-head"><div><h3>各支付方式收款</h3><p>成功收款金额占比</p></div></div>
           <div class="panel-body">
             <template v-if="data.channels.length">
               <div v-for="(c, i) in data.channels" :key="c.channel" class="channel-row">
@@ -113,7 +113,7 @@ onMounted(async () => {
 
       <div class="lower-grid">
         <section class="panel">
-          <div class="panel-head"><div><h3>创建单状态分布</h3><p>期间创建的支付单，按当前状态查看</p></div></div>
+        <div class="panel-head"><div><h3>支付单状态分布</h3><p>期间创建的支付单，按当前状态查看</p></div></div>
           <div class="panel-body status-list">
             <div v-for="item in data.status_breakdown" :key="item.status" class="status-row">
               <span class="tag" :class="statusClass(item.status)">{{ statusLabel(item.status) }}</span>

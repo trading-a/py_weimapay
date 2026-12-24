@@ -28,7 +28,7 @@ async function submit() {
 </script>
 
 <template>
-  <AuthFrame eyebrow="Welcome back" title="登录控制台" subtitle="使用注册邮箱登录，在同一个控制台管理商户、支付和统计数据。">
+  <AuthFrame eyebrow="Welcome back" title="登录控制台" subtitle="使用注册邮箱登录，进入你的商户控制台。">
     <form class="auth-form" @submit.prevent="submit">
       <div class="auth-field"><label>邮箱地址</label><input v-model="form.email" type="email" autocomplete="email" placeholder="name@company.com" /></div>
       <div class="auth-field"><label>密码</label><input v-model="form.password" type="password" autocomplete="current-password" placeholder="输入登录密码" /></div>
@@ -36,7 +36,7 @@ async function submit() {
       <button class="btn btn-primary btn-block auth-submit" :disabled="loading">{{ loading ? '正在登录…' : '登录' }} <span>→</span></button>
       <p class="auth-switch">还没有账号？<router-link to="/register">注册并创建商户</router-link></p>
     </form>
-    <div class="auth-note"><span>i</span> 这里是商户工作台登录入口。平台员工账号和平台运营后台与商户端独立。</div>
+    <div class="auth-note"><span>i</span> 一个账号可以加入一个或多个商户，登录后可在控制台切换当前商户。</div>
   </AuthFrame>
 </template>
 

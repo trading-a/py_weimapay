@@ -1,11 +1,11 @@
-r"""在独立数据库和独立端口上模拟一笔完整的旧版商户支付。
+r"""在独立数据库和独立端口上模拟一笔完整的商户支付。
 
 验证链路：
     管理端登录并登记回调地址 -> 配置已发布
     -> 关闭管理进程
-    -> 商户调用旧 /createOrder -> 打开托管收银台 -> 测试渠道付款
-    -> 未启动 worker 时付款已入账但通知未确认（旧 state=2）
-    -> 启动 worker -> 商户服务器验签并返回 success -> 旧 state=1
+    -> 商户调用 /createOrder -> 打开托管收银台 -> 测试渠道付款
+    -> 未启动 worker 时付款已入账但通知未确认（state=2）
+    -> 启动 worker -> 商户服务器验签并返回 success -> state=1
     -> 重启管理端 -> 查询到该支付 -> 管理端通过网关私有接口退款
 
 仅允许使用名字以 `_e2e` 结尾的数据库或 backend/data/e2e*.db，防止误清开发/生产数据。
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import hmac
 import json
 import os
 import secrets
@@ -68,17 +67,14 @@ class CallbackServer(ThreadingHTTPServer):
 
 
 class CallbackState:
-    def __init__(self, legacy_key: str, expected_mid: str):
-        self.legacy_key = legacy_key
+    def __init__(self, key: str, expected_mid: str):
+        self.key = key
         self.expected_mid = expected_mid
         self.notifications: list[dict] = []
         self.returns: list[dict] = []
-        self.webhooks: list[dict] = []
-        self.v2_secret = ""
         self.lock = threading.Lock()
         self.notify_event = threading.Event()
         self.return_event = threading.Event()
-        self.webhook_event = threading.Event()
 
 
 class CallbackHandler(BaseHTTPRequestHandler):
@@ -87,7 +83,7 @@ class CallbackHandler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         parsed = urlsplit(self.path)
         query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
-        if parsed.path == "/legacy":
+        if parsed.path == "/callback":
             raw = (
                 query.get("mid", "")
                 + query.get("payId", "")
@@ -95,7 +91,7 @@ class CallbackHandler(BaseHTTPRequestHandler):
                 + query.get("type", "")
                 + query.get("price", "")
                 + query.get("reallyPrice", "")
-                + self.server.state.legacy_key
+                + self.server.state.key
             )
             expected = hashlib.md5(raw.encode("utf-8")).hexdigest()
             if query.get("mid") != self.server.state.expected_mid or query.get("sign") != expected:
@@ -120,42 +116,6 @@ class CallbackHandler(BaseHTTPRequestHandler):
             )
             return
         self._respond(404, b"not found", "text/plain")
-
-    def do_POST(self):  # noqa: N802
-        parsed = urlsplit(self.path)
-        if parsed.path != "/webhook":
-            self._respond(404, b"not found", "text/plain")
-            return
-        length = int(self.headers.get("content-length") or 0)
-        raw = self.rfile.read(length)
-        timestamp = self.headers.get("X-Webhook-Timestamp") or ""
-        event_id = self.headers.get("X-Webhook-Id") or ""
-        signing = "\n".join(
-            ["v1", timestamp, event_id, hashlib.sha256(raw).hexdigest()]
-        )
-        expected = hmac.new(
-            self.server.state.v2_secret.encode("utf-8"),
-            signing.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
-        supplied = (self.headers.get("X-Webhook-Signature") or "").lower()
-        if not self.server.state.v2_secret or not hmac.compare_digest(supplied, expected):
-            self._respond(401, b"invalid signature", "text/plain; charset=utf-8")
-            return
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            self._respond(400, b"invalid json", "text/plain; charset=utf-8")
-            return
-        with self.server.state.lock:
-            self.server.state.webhooks.append(
-                {
-                    "headers": dict(self.headers),
-                    "body": payload,
-                }
-            )
-        self.server.state.webhook_event.set()
-        self._respond(200, b"success", "text/plain; charset=utf-8")
 
     def _respond(self, status: int, body: bytes, content_type: str) -> None:
         self.send_response(status)
@@ -228,8 +188,8 @@ def run(database_url: str) -> dict:
     from app.core.db import engine
     from app.models import ControlBase, GatewayBase, create_all_models
     from app.seed import (
-        DEV_LEGACY_KEY,
-        DEV_LEGACY_MID,
+        DEV_KEY,
+        DEV_MID,
         DEV_MERCHANT_EMAIL,
         DEV_MERCHANT_PASSWORD,
         seed_dev,
@@ -240,7 +200,7 @@ def run(database_url: str) -> dict:
     create_all_models(engine)
     seed_dev()
 
-    state = CallbackState(DEV_LEGACY_KEY, DEV_LEGACY_MID)
+    state = CallbackState(DEV_KEY, DEV_MID)
     callback_server = CallbackServer(("127.0.0.1", callback_port), CallbackHandler)
     callback_server.state = state
     callback_thread = threading.Thread(target=callback_server.serve_forever, daemon=True)
@@ -300,7 +260,7 @@ def run(database_url: str) -> dict:
                 f"/api/console/apps/{app_id}",
                 headers=headers,
                 json={
-                    "default_notify_url": callback_url + "/legacy",
+                    "default_notify_url": callback_url + "/callback",
                     "default_return_url": callback_url + "/return",
                     "allowed_domains": "127.0.0.1",
                 },
@@ -329,14 +289,14 @@ def run(database_url: str) -> dict:
         price = "10.00"
         typ = "1"
         sign_raw = (
-            DEV_LEGACY_MID + pay_id + param + typ + price + DEV_LEGACY_KEY
+            DEV_MID + pay_id + param + typ + price + DEV_KEY
         )
         sign = hashlib.md5(sign_raw.encode("utf-8")).hexdigest()
         with httpx.Client(base_url=gateway_url, timeout=10, trust_env=False, follow_redirects=False) as customer:
             created = customer.get(
                 "/createOrder",
                 params={
-                    "mid": DEV_LEGACY_MID,
+                    "mid": DEV_MID,
                     "payId": pay_id,
                     "param": param,
                     "type": typ,
@@ -352,7 +312,7 @@ def run(database_url: str) -> dict:
             pay_url = order["payUrl"]
             assert order["state"] == 0 and order["price"] == "10.00"
             record(
-                "旧接口创建支付",
+                "接口创建支付",
                 f"orderId={order_id}, payUrl 指向托管收银台，state=0",
                 orderId=order_id,
                 order_no=order["payId"],
@@ -384,12 +344,12 @@ def run(database_url: str) -> dict:
             assert state.return_event.is_set()
             record(
                 "测试渠道付款成功",
-                "已确认收款；未启动通知 worker，旧查询 state=2（已付款、通知未确认）；checkOrder 返回旧签名地址",
+                "已确认收款；未启动通知 worker，查询 state=2（已付款、通知未确认）；checkOrder 返回签名地址",
             )
 
         # 6. 启动独立 worker，商户服务器验签并返回 success，确认状态变为 1。
         worker_process = start("worker", ["-m", "app.cli", "worker"])
-        assert state.notify_event.wait(timeout=12), "worker 未在预期时间内投递旧回调"
+        assert state.notify_event.wait(timeout=12), "worker 未在预期时间内投递回调"
         deadline = time.time() + 12
         final_state = None
         with httpx.Client(base_url=gateway_url, timeout=10, trust_env=False) as gateway_client:
@@ -405,18 +365,18 @@ def run(database_url: str) -> dict:
         assert callback["payId"] == pay_id and callback["price"] == "10.00"
         assert callback["sign"] == hashlib.md5(
             (
-                DEV_LEGACY_MID
+                DEV_MID
                 + pay_id
                 + param
                 + typ
                 + "10.00"
                 + "10.00"
-                + DEV_LEGACY_KEY
+                + DEV_KEY
             ).encode("utf-8")
         ).hexdigest()
         record(
             "异步回调并确认",
-            "worker 向本地商户服务器发送旧 GET 回调，商户验签后返回 success；查询 state 从 2 变为 1",
+            "worker 向本地商户服务器发送GET 回调，商户验签后返回 success；查询 state 从 2 变为 1",
             callback=callback,
         )
 
@@ -461,242 +421,26 @@ def run(database_url: str) -> dict:
                 "管理端经内网服务接口调用网关退款 ¥3.00，返回成功，支付仍为已收款，累计已退 ¥3.00",
             )
 
-            # 8. V1 签名支付：创建、幂等、冲突、收银台、Webhook 验签、查询和部分退款。
-            rotated = mgmt.post(
-                f"/api/console/apps/{app_id}/rotate-v2-secret",
-                headers={"X-CSRF-Token": csrf},
-            )
-            assert rotated.status_code == 200, rotated.text
-            rotated_data = rotated.json()
-            v2_key_id = rotated_data["key_id"]
-            v2_secret = rotated_data["secret"]
-            state.v2_secret = v2_secret
-
-            def v1_headers(method: str, path: str, body: bytes = b"") -> dict[str, str]:
-                ts = str(int(time.time()))
-                nonce = secrets.token_urlsafe(18)
-                digest = hashlib.sha256(body).hexdigest()
-                signing = "\n".join([method.upper(), path, "", ts, nonce, digest])
-                signature = hmac.new(
-                    v2_secret.encode("utf-8"),
-                    signing.encode("utf-8"),
-                    hashlib.sha256,
-                ).hexdigest()
-                return {
-                    "X-Key-Id": v2_key_id,
-                    "X-Timestamp": ts,
-                    "X-Nonce": nonce,
-                    "X-Signature": signature,
-                    "Content-Type": "application/json",
-                }
-
-            v1_order_no = "E2E-V1-" + str(int(time.time() * 1000))
-            v1_amount = 1880
-            v1_payload = {
-                "merchant_order_no": v1_order_no,
-                "amount": v1_amount,
-                "currency": "CNY",
-                "description": "E2E V1 全流程订单",
-                "channel": "wechat_qr",
-                "expires_in": 900,
-                "notify_url": callback_url + "/webhook",
-                "return_url": callback_url + "/return",
-                "metadata": {"sku": "e2e", "source": "e2e_simulation"},
-            }
-            v1_body = json.dumps(
-                v1_payload, ensure_ascii=False, separators=(",", ":")
-            ).encode("utf-8")
-            with httpx.Client(
-                base_url=gateway_url, timeout=15, trust_env=False, follow_redirects=False
-            ) as v1_client:
-                created_v1 = v1_client.post(
-                    "/v1/payments",
-                    content=v1_body,
-                    headers=v1_headers("POST", "/v1/payments", v1_body),
-                )
-                assert created_v1.status_code == 201, created_v1.text
-                v1_payment = created_v1.json()["data"]
-                assert v1_payment["status"] == "pending"
-                assert v1_payment["amount"] == v1_amount
-                assert v1_payment["metadata"] == v1_payload["metadata"]
-
-                idem_v1 = v1_client.post(
-                    "/v1/payments",
-                    content=v1_body,
-                    headers=v1_headers("POST", "/v1/payments", v1_body),
-                )
-                assert idem_v1.status_code == 200, idem_v1.text
-                assert idem_v1.json()["data"]["payment_id"] == v1_payment["payment_id"]
-
-                conflict_body = json.dumps(
-                    {**v1_payload, "amount": v1_amount + 1},
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-                conflict_v1 = v1_client.post(
-                    "/v1/payments",
-                    content=conflict_body,
-                    headers=v1_headers("POST", "/v1/payments", conflict_body),
-                )
-                assert conflict_v1.status_code == 409, conflict_v1.text
-                assert conflict_v1.json()["code"] == "ORDER_NO_CONFLICT"
-
-                checkout_path = urlsplit(v1_payment["checkout_url"]).path
-                started_v1 = v1_client.post(checkout_path + "/start", data={})
-                assert started_v1.status_code == 303, started_v1.text
-                pay_page = v1_client.get(checkout_path)
-                assert pay_page.status_code == 200 and "模拟支付成功" in pay_page.text
-                paid_v1 = v1_client.post(checkout_path + "/simulate-success")
-                assert paid_v1.status_code == 303, paid_v1.text
-                assert paid_v1.headers["location"].startswith(callback_url + "/return")
-
-                deadline = time.time() + 15
-                payment_event = None
-                while time.time() < deadline:
-                    with state.lock:
-                        for received in state.webhooks:
-                            event_data = received["body"].get("data", {})
-                            if (
-                                received["body"].get("type") == "payment.succeeded"
-                                and event_data.get("payment_id")
-                                == v1_payment["payment_id"]
-                            ):
-                                payment_event = received
-                                break
-                    if payment_event:
-                        break
-                    time.sleep(0.25)
-                assert payment_event is not None, "未收到 V1 payment.succeeded Webhook"
-                assert payment_event["body"]["data"]["merchant_order_no"] == v1_order_no
-                assert payment_event["body"]["data"]["amount"] == v1_amount
-                assert payment_event["body"]["data"]["fee_amount"] == 7
-                assert payment_event["body"]["data"]["metadata"] == v1_payload["metadata"]
-
-                paid_path = f"/v1/payments/{v1_payment['payment_id']}"
-                paid_query = v1_client.get(
-                    paid_path, headers=v1_headers("GET", paid_path)
-                )
-                assert paid_query.status_code == 200, paid_query.text
-                paid_data = paid_query.json()["data"]
-                assert paid_data["status"] == "succeeded"
-                assert paid_data["fee_amount"] == 7
-                assert paid_data["paid_at"] is not None
-                by_order_path = f"/v1/payments/by-order/{v1_order_no}"
-                by_order = v1_client.get(
-                    by_order_path, headers=v1_headers("GET", by_order_path)
-                )
-                assert by_order.status_code == 200, by_order.text
-                assert by_order.json()["data"]["payment_id"] == v1_payment["payment_id"]
-
-                v1_refund_no = v1_order_no + "-RF1"
-                refund_payload = {
-                    "merchant_refund_no": v1_refund_no,
-                    "amount": 500,
-                    "reason": "E2E V1 部分退款",
-                }
-                refund_body = json.dumps(
-                    refund_payload, ensure_ascii=False, separators=(",", ":")
-                ).encode("utf-8")
-                v1_refund_path = f"/v1/payments/{v1_payment['payment_id']}/refunds"
-                refund_response = v1_client.post(
-                    v1_refund_path,
-                    content=refund_body,
-                    headers=v1_headers("POST", v1_refund_path, refund_body),
-                )
-                assert refund_response.status_code == 201, refund_response.text
-                v1_refund = refund_response.json()["data"]
-                assert v1_refund["status"] == "succeeded"
-                assert v1_refund["amount"] == 500
-                assert v1_refund["payment_id"] == v1_payment["payment_id"]
-
-                refund_retry = v1_client.post(
-                    v1_refund_path,
-                    content=refund_body,
-                    headers=v1_headers("POST", v1_refund_path, refund_body),
-                )
-                assert refund_retry.status_code == 200, refund_retry.text
-                assert refund_retry.json()["data"]["refund_id"] == v1_refund["refund_id"]
-
-                deadline = time.time() + 15
-                refund_event = None
-                while time.time() < deadline:
-                    with state.lock:
-                        for received in state.webhooks:
-                            event_data = received["body"].get("data", {})
-                            if (
-                                received["body"].get("type") == "refund.succeeded"
-                                and event_data.get("refund_id") == v1_refund["refund_id"]
-                            ):
-                                refund_event = received
-                                break
-                    if refund_event:
-                        break
-                    time.sleep(0.25)
-                assert refund_event is not None, "未收到 V1 refund.succeeded Webhook"
-                assert refund_event["body"]["data"]["amount"] == 500
-                assert refund_event["body"]["data"]["merchant_refund_no"] == v1_refund_no
-
-                over_payload = {
-                    "merchant_refund_no": v1_order_no + "-RF2",
-                    "amount": 1500,
-                    "reason": "超出可退金额",
-                }
-                over_body = json.dumps(
-                    over_payload, ensure_ascii=False, separators=(",", ":")
-                ).encode("utf-8")
-                over = v1_client.post(
-                    v1_refund_path,
-                    content=over_body,
-                    headers=v1_headers("POST", v1_refund_path, over_body),
-                )
-                assert over.status_code == 409, over.text
-                assert over.json()["code"] == "REFUND_EXCEEDS_AVAILABLE"
-
-                close_path = f"/v1/payments/{v1_payment['payment_id']}/close"
-                close_paid = v1_client.post(
-                    close_path, headers=v1_headers("POST", close_path, b"")
-                )
-                assert close_paid.status_code == 409, close_paid.text
-                assert close_paid.json()["code"] == "PAYMENT_ALREADY_PAID"
-
-                refreshed = v1_client.get(
-                    paid_path, headers=v1_headers("GET", paid_path)
-                ).json()["data"]
-                assert refreshed["refunded_amount"] == 500
-
-                found_v1 = mgmt.get(
-                    "/api/console/payments", params={"q": v1_order_no}
-                ).json()
-                assert found_v1["total"] == 1, found_v1
-                assert found_v1["items"][0]["status"] == "succeeded"
-                assert found_v1["items"][0]["refunded_amount"] == 500
-
-                record(
-                    "V1 支付与退款",
-                    f"新接口创建 ¥{v1_amount / 100:.2f} 支付并验证重复创建与冲突；测试渠道付款后收到并验签 payment.succeeded Webhook，查询为 succeeded、fee=¥0.07；部分退款 ¥5.00 收到 refund.succeeded Webhook，重复退款幂等，超额退款被拒绝",
-                    payment_id=v1_payment["payment_id"],
-                    refund_id=v1_refund["refund_id"],
-                )
-
-                # 9. AppPush 确认旧版订单，并验证商户端 AppPush 监控可查询到自己的记录。
+            with httpx.Client(base_url=gateway_url, timeout=15, trust_env=False) as gateway_client:
+                # 8. AppPush 确认订单，并验证商户端 AppPush 监控可查询到自己的记录。
                 app_push_order_no = "E2E-APPPUSH-" + str(int(time.time()))
                 app_push_price = "6.60"
                 app_push_param = "apppush"
                 app_push_type = "1"
                 app_push_sign = hashlib.md5(
                     (
-                        DEV_LEGACY_MID
+                        DEV_MID
                         + app_push_order_no
                         + app_push_param
                         + app_push_type
                         + app_push_price
-                        + DEV_LEGACY_KEY
+                        + DEV_KEY
                     ).encode("utf-8")
                 ).hexdigest()
-                app_push_created = v1_client.get(
+                app_push_created = gateway_client.get(
                     "/createOrder",
                     params={
-                        "mid": DEV_LEGACY_MID,
+                        "mid": DEV_MID,
                         "payId": app_push_order_no,
                         "param": app_push_param,
                         "type": app_push_type,
@@ -715,13 +459,13 @@ def run(database_url: str) -> dict:
                         app_push_type
                         + app_push_price
                         + push_ts
-                        + DEV_LEGACY_KEY
+                        + DEV_KEY
                     ).encode("utf-8")
                 ).hexdigest()
-                pushed = v1_client.post(
+                pushed = gateway_client.post(
                     "/appPush",
                     data={
-                        "id": DEV_LEGACY_MID,
+                        "id": DEV_MID,
                         "t": push_ts,
                         "type": app_push_type,
                         "price": app_push_price,
@@ -747,14 +491,14 @@ def run(database_url: str) -> dict:
                         None,
                     )
                     with state.lock:
-                        legacy_callback_seen = any(
+                        callback_seen = any(
                             item.get("payId") == app_push_order_no
                             for item in state.notifications
                         )
                     if (
                         app_push_item
                         and app_push_item["notification_status"] == "delivered"
-                        and legacy_callback_seen
+                        and callback_seen
                     ):
                         break
                     time.sleep(0.25)
@@ -776,7 +520,7 @@ def run(database_url: str) -> dict:
                 deadline = time.time() + 15
                 final_order_state = None
                 while time.time() < deadline:
-                    result = v1_client.get(
+                    result = gateway_client.get(
                         "/pay/getOrder", params={"orderId": app_push_order_id}
                     ).json()
                     final_order_state = result["data"]["state"]
@@ -786,7 +530,7 @@ def run(database_url: str) -> dict:
                 assert final_order_state == 1, final_order_state
                 record(
                     "AppPush 确认与商户监控",
-                    f"旧接口创建 ¥{app_push_price} 订单并由 /appPush 确认收款；worker 投递旧回调后 state=1；商户控制台 AppPush 监控查到 accepted 记录、数据包和已送达通知",
+                    f"接口创建 ¥{app_push_price} 订单并由 /appPush 确认收款；worker 投递回调后 state=1；商户控制台 AppPush 监控查到 accepted 记录、数据包和已送达通知",
                     app_push_order_id=app_push_order_id,
                     app_push_log_id=app_push_item["id"],
                 )
@@ -807,23 +551,8 @@ def run(database_url: str) -> dict:
                     "state_before_worker": 2,
                     "state_after_callback": 1,
                 },
-                "legacy_callback": callback,
+                "callback": callback,
                 "management_down_during_payment": True,
-                "v1": {
-                    "payment_id": v1_payment["payment_id"],
-                    "merchant_order_no": v1_order_no,
-                    "amount": v1_amount,
-                    "fee_amount": 7,
-                    "refund_id": v1_refund["refund_id"],
-                    "merchant_refund_no": v1_refund_no,
-                    "refund_amount": 500,
-                    "webhook_types": sorted(
-                        {
-                            item["body"].get("type", "")
-                            for item in state.webhooks
-                        }
-                    ),
-                },
                 "app_push": {
                     "merchant_order_no": app_push_order_no,
                     "order_id": app_push_order_id,

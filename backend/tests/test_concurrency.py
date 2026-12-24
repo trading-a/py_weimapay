@@ -42,8 +42,7 @@ def _paid(data, order_no: str):
             amount=1000,
             currency="CNY",
             description="concurrency",
-            api_mode="v2",
-            channel="wechat_qr",
+                channel="wechat_qr",
         )
         attempt = start_attempt(db, payment, publication, channel_code="wechat_qr")
         payment = confirm_payment(
@@ -111,8 +110,7 @@ def test_concurrent_confirmation_writes_one_outbox_event(data):
             amount=1000,
             currency="CNY",
             description="confirm race",
-            api_mode="v2",
-            channel="wechat_qr",
+                channel="wechat_qr",
             notify_url="http://merchant.test/notify",
         )
         attempt = start_attempt(db, payment, publication, channel_code="wechat_qr")

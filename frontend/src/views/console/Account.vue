@@ -129,7 +129,7 @@ onMounted(fillProfile)
     <div class="account-grid">
       <div class="account-main">
         <section class="panel">
-          <div class="panel-head"><div><h3>个人资料</h3><p>姓名用于商户工作台和成员列表展示</p></div></div>
+          <div class="panel-head"><div><h3>个人资料</h3><p>姓名用于商户控制台和成员列表展示</p></div></div>
           <div class="panel-body">
             <form class="form-grid" @submit.prevent="saveProfile">
               <div class="field">

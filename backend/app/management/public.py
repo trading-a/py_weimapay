@@ -86,19 +86,20 @@ def site_info(db: Session = Depends(get_db)):
         db.scalars(
             select(ChannelAccount)
             .where(ChannelAccount.enabled.is_(True))
+            .where(ChannelAccount.provider != "test")
             .order_by(ChannelAccount.sort_order, ChannelAccount.id)
         )
     )
     return {
         "name": settings.site_name,
         "tagline": settings.site_tagline,
-        "contact": settings.site_contact,
+        "contact": settings.public_contact,
         "environment": settings.env,
         "channels": [
             {
                 "code": c.code,
                 "display_name": c.display_name,
-                "legacy_type": c.legacy_type,
+                "channel_type": c.channel_type,
             }
             for c in channels
         ],

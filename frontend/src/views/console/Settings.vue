@@ -23,10 +23,10 @@ onMounted(load)
 
 <template>
   <div v-if="auth.merchant">
-    <div class="page-head"><div><span class="eyebrow">Merchant profile</span><h1>商户设置</h1><p>保持联系信息准确，方便平台在审核、通知或异常处理时联系到你。这里不维护证件和合同材料。</p></div></div>
+    <div class="page-head"><div><span class="eyebrow">Merchant profile</span><h1>商户设置</h1><p>保持联系信息准确，方便我们在审核、通知或异常处理时联系到你。这里不需要上传证件和合同材料。</p></div></div>
     <div class="settings-grid">
       <section class="panel form-panel">
-        <div class="panel-head"><div><h3>基础资料</h3><p>修改后会同步到新创建订单的商户展示名称</p></div></div>
+      <div class="panel-head"><div><h3>基础资料</h3><p>商户名称会用于之后新建订单中的商户展示</p></div></div>
         <div class="panel-body">
           <form class="form-grid" @submit.prevent="save">
             <div class="field full"><label>商户名称 *</label><input v-model="form.name" class="field-input" maxlength="100" /></div>
@@ -46,7 +46,7 @@ onMounted(load)
           <div class="info-line"><span>我的角色</span><b>{{ auth.merchant.role_label || auth.merchant.role || '—' }}</b></div>
           <div class="info-line"><span>审核说明</span><span>{{ auth.merchant.review_reason || '—' }}</span></div>
         </div></div>
-        <div class="callout info"><span>i</span><div>资质与实名认证由实际收单渠道完成。平台只保留联系信息和必要的渠道参考号。</div></div>
+      <div class="callout info"><span>i</span><div>实名和资质材料由实际签约的支付渠道办理；这里主要保留联系信息和必要的渠道参考号。</div></div>
       </aside>
     </div>
   </div>
@@ -58,4 +58,3 @@ onMounted(load)
 .info-line { display:flex; justify-content:space-between; gap:15px; padding:10px 0; font-size:11px; color:var(--muted); border-bottom:1px solid #f0efe7; }.info-line:last-child{border:0}.info-line b{color:var(--ink)}.info-line code{font-size:10px;color:#506959}
 @media(max-width:900px){.settings-grid{grid-template-columns:1fr}}
 </style>
-

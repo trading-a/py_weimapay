@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import secrets
 import time
@@ -13,9 +11,8 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.crypto import decrypt_secret
 from app.core.timeutil import now_utc
-from app.models import AppPublication, NotificationAttempt, NotificationJob, Payment
+from app.models import NotificationAttempt, NotificationJob, Payment
 from app.services.urls import assert_outbound_resolves_public
 
 RESPONSE_BODY_LIMIT = 4096
@@ -24,7 +21,7 @@ _SENSITIVE_HEADERS = {"cookie", "set-cookie", "authorization", "proxy-authorizat
 
 
 def redact_notification_url(url: str) -> str:
-    """展示/落库前遮蔽旧版回调 URL 中的通信密钥，保留其余可核对参数。"""
+    """展示/落库前遮蔽通知回调 URL 中的通信密钥，保留其余可核对参数。"""
     try:
         parts = urlsplit(url)
         pairs = parse_qsl(parts.query, keep_blank_values=True)
@@ -96,23 +93,6 @@ def claim_notification(db: Session) -> tuple[NotificationJob, str] | None:
     return None
 
 
-def _v2_headers(publication: AppPublication, event_id: str, body: str) -> dict[str, str]:
-    snap = json.loads(publication.snapshot)
-    secret = decrypt_secret(snap.get("v2_secret_enc"))
-    timestamp = str(int(time.time()))
-    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-    signing = f"v1\n{timestamp}\n{event_id}\n{digest}"
-    signature = hmac.new(secret.encode("utf-8"), signing.encode("utf-8"), hashlib.sha256).hexdigest()
-    return {
-        "Content-Type": "application/json",
-        "User-Agent": "Weimapay-Webhook/1.0",
-        "X-Webhook-Id": event_id,
-        "X-Webhook-Timestamp": timestamp,
-        "X-Webhook-Key-Id": publication.v2_key_id or "",
-        "X-Webhook-Signature": signature,
-    }
-
-
 def _capture_response(outcome: dict, response: httpx.Response, ok: bool) -> None:
     text = response.text or ""
     outcome["response_status"] = response.status_code
@@ -132,10 +112,10 @@ def _attempt_delivery(db: Session, job: NotificationJob) -> dict:
         "ok": False,
         "http_status": None,
         "error": "",
-        "request_method": "GET" if job.mode == "legacy" else "POST",
+        "request_method": "GET",
         "request_url": redact_notification_url(job.request_url),
         "request_headers": {},
-        "request_body": job.request_body if job.mode != "legacy" else "",
+        "request_body": "",
         "response_headers": {},
         "response_body": "",
         "response_body_truncated": False,
@@ -144,26 +124,12 @@ def _attempt_delivery(db: Session, job: NotificationJob) -> dict:
         assert_outbound_resolves_public(job.request_url)
         timeout = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
-            if job.mode == "legacy":
-                headers = {"User-Agent": "Weimapay-Legacy/1.0"}
-                outcome["request_headers"] = headers
-                response = client.get(job.request_url, headers=headers)
-                ok = 200 <= response.status_code < 300 and response.text.strip() == "success"
-                outcome["error"] = "" if ok else "商户未返回 success"
-                _capture_response(outcome, response, ok)
-            else:
-                publication = db.get(AppPublication, job.app_id)
-                if publication is None:
-                    outcome["error"] = "应用发布配置不存在"
-                    return outcome
-                headers = _v2_headers(publication, job.event_id, job.request_body)
-                outcome["request_headers"] = headers
-                response = client.post(
-                    job.request_url, content=job.request_body.encode("utf-8"), headers=headers
-                )
-                ok = 200 <= response.status_code < 300
-                outcome["error"] = "" if ok else f"HTTP {response.status_code}"
-                _capture_response(outcome, response, ok)
+            headers = {"User-Agent": "Weimapay/1.0"}
+            outcome["request_headers"] = headers
+            response = client.get(job.request_url, headers=headers)
+            ok = 200 <= response.status_code < 300 and response.text.strip() == "success"
+            outcome["error"] = "" if ok else "商户未返回 success"
+            _capture_response(outcome, response, ok)
     except Exception as exc:  # 网络/配置/解码异常都记录为一次失败尝试
         outcome["ok"] = False
         outcome["error"] = f"{type(exc).__name__}: {exc}"[:500]
@@ -194,7 +160,7 @@ def record_notification_attempt(
         started_at=outcome["started_at"],
         finished_at=outcome["finished_at"],
         duration_ms=outcome.get("duration_ms", 0),
-        request_method=outcome.get("request_method", "POST"),
+        request_method=outcome.get("request_method", "GET"),
         request_url=outcome.get("request_url", "")[:800],
         request_headers=json.dumps(outcome.get("request_headers", {}), ensure_ascii=False),
         request_body=outcome.get("request_body", ""),

@@ -41,7 +41,7 @@ def new_token(prefix: str = "", nbytes: int = 32) -> str:
     return prefix + secrets.token_urlsafe(nbytes)
 
 
-def generate_legacy_key() -> str:
+def generate_key() -> str:
     return secrets.token_hex(16)
 
 

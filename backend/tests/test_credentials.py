@@ -8,7 +8,7 @@ from app.management.main import app as management_app
 from app.models import AuditLog, MerchantMember, User
 from app.services.auth import hash_password
 from app.services.control import create_merchant
-from conftest import legacy_sign, login
+from conftest import sign_params, login
 
 
 def test_credentials_can_be_viewed_any_time_with_audit(management, data):
@@ -16,10 +16,9 @@ def test_credentials_can_be_viewed_any_time_with_audit(management, data):
     response = management.get(f"/api/console/apps/{data['app_id']}/credentials")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["legacy_mid"] == data["legacy_mid"]
-    assert body["legacy_key"] == data["legacy_key"]
-    assert body["v2_key_id"] == data["v2_key_id"]
-    assert body["v2_secret"] == data["v2_secret"]
+    assert body["mid"] == data["mid"]
+    assert body["key"] == data["key"]
+    assert "v2_key_id" not in body and "v2_secret" not in body
     assert response.headers["cache-control"] == "no-store"
 
     with SessionLocal() as db:
@@ -30,8 +29,7 @@ def test_credentials_can_be_viewed_any_time_with_audit(management, data):
         )
         assert audit is not None
         assert audit.target_id == data["app_public_id"]
-        assert data["legacy_key"] not in (audit.detail or "")
-        assert data["v2_secret"] not in (audit.detail or "")
+        assert data["key"] not in (audit.detail or "")
     assert me["csrf_token"]
 
 
@@ -73,36 +71,36 @@ def test_credentials_are_scoped_and_require_app_manage_permission(management, da
         ).status_code == 404
 
 
-def test_rotate_legacy_secret_invalidates_old_key_and_updates_monitor_config(
+def test_rotate_secret_invalidates_old_key_and_updates_monitor_config(
     management, gateway, data, monkeypatch
 ):
     from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "gateway_public_url", "http://192.0.2.10:8001")
     me = login(management, data["merchant_email"], data["merchant_password"])
-    old_key = data["legacy_key"]
+    old_key = data["key"]
     response = management.post(
-        f"/api/console/apps/{data['app_id']}/rotate-legacy-secret",
+        f"/api/console/apps/{data['app_id']}/rotate-secret",
         headers={"X-CSRF-Token": me["csrf_token"]},
     )
     assert response.status_code == 200, response.text
-    new_key = response.json()["legacy_key"]
+    new_key = response.json()["key"]
     assert new_key and new_key != old_key
 
     credentials = management.get(
         f"/api/console/apps/{data['app_id']}/credentials"
     ).json()
-    assert credentials["legacy_key"] == new_key
+    assert credentials["key"] == new_key
     config = management.get(
         f"/api/console/apps/{data['app_id']}/monitor-config"
     ).json()["config_string"]
-    assert config.endswith(f"/{new_key}/{data['legacy_mid']}")
+    assert config.endswith(f"/{new_key}/{data['mid']}")
 
     def create(sign: str, pay_id: str):
         return gateway.get(
             "/createOrder",
             params={
-                "mid": data["legacy_mid"],
+                "mid": data["mid"],
                 "payId": pay_id,
                 "param": "rotate-check",
                 "type": "1",
@@ -112,33 +110,28 @@ def test_rotate_legacy_secret_invalidates_old_key_and_updates_monitor_config(
         )
 
     old_result = create(
-        legacy_sign(data["legacy_mid"], "ROTATE-OLD", "rotate-check", "1", "1.00", old_key),
+        sign_params(data["mid"], "ROTATE-OLD", "rotate-check", "1", "1.00", old_key),
         "ROTATE-OLD",
     )
     assert old_result.json()["code"] == -1
     assert "签名" in old_result.json()["msg"]
     new_result = create(
-        legacy_sign(data["legacy_mid"], "ROTATE-NEW", "rotate-check", "1", "1.00", new_key),
+        sign_params(data["mid"], "ROTATE-NEW", "rotate-check", "1", "1.00", new_key),
         "ROTATE-NEW",
     )
     assert new_result.json()["code"] == 1, new_result.text
 
     with SessionLocal() as db:
         actions = list(db.scalars(select(AuditLog.action).order_by(AuditLog.id)))
-        assert "app.rotate_legacy_secret" in actions
+        assert "app.rotate_secret" in actions
 
 
-def test_rotate_v1_secret_is_visible_again(management, data):
+def test_removed_v1_rotation_endpoints_are_gone(management, data):
     me = login(management, data["merchant_email"], data["merchant_password"])
-    before = management.get(f"/api/console/apps/{data['app_id']}/credentials").json()
-    response = management.post(
-        f"/api/console/apps/{data['app_id']}/rotate-v2-secret",
-        headers={"X-CSRF-Token": me["csrf_token"]},
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["secret"] != before["v2_secret"]
-    assert response.json()["key_id"] != before["v2_key_id"]
-
-    after = management.get(f"/api/console/apps/{data['app_id']}/credentials").json()
-    assert after["v2_secret"] == response.json()["secret"]
-    assert after["v2_key_id"] == response.json()["key_id"]
+    headers = {"X-CSRF-Token": me["csrf_token"]}
+    assert management.post(
+        f"/api/console/apps/{data['app_id']}/rotate-v2-secret", headers=headers
+    ).status_code in (404, 405)
+    assert management.post(
+        f"/api/console/apps/{data['app_id']}/rotate-legacy-secret", headers=headers
+    ).status_code in (404, 405)

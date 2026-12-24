@@ -45,6 +45,14 @@ export const notifyStatus: Record<string, string> = {
   failed: '发送失败',
 }
 
+export const eventTypeLabel: Record<string, string> = {
+  'payment.succeeded': '支付成功',
+}
+
+export function eventLabel(type: string | null | undefined): string {
+  return eventTypeLabel[type || ''] || type || '—'
+}
+
 export const merchantStatus: Record<string, string> = {
   pending: '待审核',
   active: '已启用',
@@ -62,3 +70,8 @@ export function channelName(code: string | null | undefined): string {
   return ({ wechat_qr: '微信支付', alipay_qr: '支付宝', wechat: '微信支付', alipay: '支付宝' } as Record<string, string>)[code || ''] || code || '—'
 }
 
+export function timezoneLabel(value: string | null | undefined): string {
+  if (!value || value === 'Asia/Shanghai') return '北京时间'
+  if (value === 'UTC') return 'UTC'
+  return value
+}

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.crypto import (
     decrypt_secret,
     encrypt_secret,
-    generate_legacy_key,
+    generate_key,
     generate_mid,
     new_token,
 )
@@ -152,22 +152,20 @@ def serialize_app(db: Session, app: MerchantApp) -> dict:
         "merchant_id": app.merchant_id,
         "name": app.name,
         "status": app.status,
-        "legacy_mid": app.legacy_mid,
-        "legacy_key_set": bool(app.legacy_key_enc),
-        "v2_key_id": app.v2_key_id,
-        "v2_secret_set": bool(app.v2_secret_enc),
+        "mid": app.mid,
+        "key_set": bool(app.key_enc),
         "default_notify_url": app.default_notify_url,
         "default_return_url": app.default_return_url,
         "allowed_domains": normalize_domains(app.allowed_domains),
         "allowed_query_ips": parse_list(app.allowed_query_ips),
         "allowed_channels": parse_list(app.allowed_channels),
         "fee_bps": app.fee_bps,
-        "legacy_timeout_minutes": app.legacy_timeout_minutes,
+        "timeout_minutes": app.timeout_minutes,
         "available_channels": [
             {
                 "code": c.code,
                 "display_name": c.display_name,
-                "legacy_type": c.legacy_type,
+                "channel_type": c.channel_type,
                 "enabled": c.enabled,
             }
             for c in channels
@@ -191,20 +189,19 @@ def publish_app(db: Session, app: MerchantApp) -> AppPublication:
     domains = _validation_domains(app)
     snapshot = {
         "v": 1,
-        "legacy_key_enc": app.legacy_key_enc,
-        "v2_secret_enc": app.v2_secret_enc,
+        "key_enc": app.key_enc,
         "default_notify_url": app.default_notify_url,
         "default_return_url": app.default_return_url,
         "allowed_domains": domains,
         "allowed_query_ips": parse_list(app.allowed_query_ips),
         "allowed_channels": [c.code for c in selected_channels],
         "fee_bps": app.fee_bps,
-        "legacy_timeout_minutes": app.legacy_timeout_minutes,
+        "timeout_minutes": app.timeout_minutes,
         "channels": [
             {
                 "code": c.code,
                 "display_name": c.display_name,
-                "legacy_type": c.legacy_type,
+                "channel_type": c.channel_type,
                 "provider": c.provider,
                 "enabled": c.enabled,
             }
@@ -223,8 +220,7 @@ def publish_app(db: Session, app: MerchantApp) -> AppPublication:
             merchant_status=merchant.status,
             app_name=app.name,
             app_status=app.status,
-            legacy_mid=app.legacy_mid,
-            v2_key_id=app.v2_key_id,
+            mid=app.mid,
             snapshot=json.dumps(snapshot, ensure_ascii=False),
         )
         db.add(published)
@@ -237,8 +233,7 @@ def publish_app(db: Session, app: MerchantApp) -> AppPublication:
         published.merchant_status = merchant.status
         published.app_name = app.name
         published.app_status = app.status
-        published.legacy_mid = app.legacy_mid
-        published.v2_key_id = app.v2_key_id
+        published.mid = app.mid
         published.snapshot = json.dumps(snapshot, ensure_ascii=False)
         published.published_at = now_utc()
     db.flush()
@@ -291,35 +286,35 @@ def _clean_app_payload(
         raise bad_request("包含不存在的支付渠道：" + ", ".join(unknown))
     try:
         fee_bps = int(payload.get("fee_bps", app.fee_bps))
-        timeout = int(payload.get("legacy_timeout_minutes", app.legacy_timeout_minutes))
+        timeout = int(payload.get("timeout_minutes", app.timeout_minutes))
     except (TypeError, ValueError) as exc:
         raise bad_request("费率和超时时间必须是整数") from exc
     if fee_bps < 0 or fee_bps > 5000:
         raise bad_request("费率必须在 0 到 5000 基点之间")
     if timeout < 1 or timeout > 1440:
-        raise bad_request("旧版支付超时必须在 1 到 1440 分钟之间")
-    legacy_mid = str(payload.get("legacy_mid", app.legacy_mid) or "").strip() or None
-    if legacy_mid and (not legacy_mid.isdigit() or len(legacy_mid) > 18):
-        raise bad_request("旧版商户号必须是数字")
-    if legacy_mid:
+        raise bad_request("支付超时必须在 1 到 1440 分钟之间")
+    mid = str(payload.get("mid", app.mid) or "").strip() or None
+    if mid and (not mid.isdigit() or len(mid) > 18):
+        raise bad_request("商户号必须是数字")
+    if mid:
         exists = db.scalar(
             select(MerchantApp).where(
-                MerchantApp.legacy_mid == legacy_mid,
+                MerchantApp.mid == mid,
                 MerchantApp.id != app.id,
             )
         )
         if exists:
-            raise conflict("该旧版商户号已被其他应用使用")
-    legacy_key = str(payload.get("legacy_key") or "").strip()
+            raise conflict("该商户号已被其他应用使用")
+    key = str(payload.get("key") or "").strip()
     is_active = status == "active"
-    if creating and not legacy_mid:
-        legacy_mid = generate_mid()
+    if creating and not mid:
+        mid = generate_mid()
     input_secrets = None
     if creating:
-        legacy_key = legacy_key or generate_legacy_key()
-        input_secrets = {"legacy_key": legacy_key, "v2_secret": None}
-    elif legacy_key:
-        input_secrets = {"legacy_key": legacy_key}
+        key = key or generate_key()
+        input_secrets = {"key": key}
+    elif key:
+        input_secrets = {"key": key}
     app.name = name
     app.status = status
     app.default_notify_url = notify_url
@@ -328,11 +323,11 @@ def _clean_app_payload(
     app.allowed_query_ips = "\n".join(query_ips)
     app.allowed_channels = ",".join(channels)
     app.fee_bps = fee_bps
-    app.legacy_timeout_minutes = timeout
-    app.legacy_mid = legacy_mid
-    if legacy_key:
-        app.legacy_key_enc = encrypt_secret(legacy_key)
-    return input_secrets, legacy_key
+    app.timeout_minutes = timeout
+    app.mid = mid
+    if key:
+        app.key_enc = encrypt_secret(key)
+    return input_secrets, key
 
 
 def create_app(db: Session, merchant_id: int, payload: dict) -> tuple[MerchantApp, dict]:
@@ -346,11 +341,9 @@ def create_app(db: Session, merchant_id: int, payload: dict) -> tuple[MerchantAp
         merchant_id=merchant_id,
         name="",
         status="active",
-        v2_key_id="key_" + secrets.token_hex(8),
-        v2_secret_enc=encrypt_secret(new_token("sk_", 24)),
         allowed_channels="wechat_qr,alipay_qr",
         fee_bps=0,
-        legacy_timeout_minutes=5,
+        timeout_minutes=5,
     )
     db.add(app)
     db.flush()
@@ -358,8 +351,7 @@ def create_app(db: Session, merchant_id: int, payload: dict) -> tuple[MerchantAp
     publish_app(db, app)
     db.flush()
     return app, {
-        "legacy_key": decrypt_secret(app.legacy_key_enc),
-        "v2_secret": decrypt_secret(app.v2_secret_enc),
+        "key": decrypt_secret(app.key_enc),
     }
 
 
@@ -377,7 +369,7 @@ def _default_app_payload(db: Session) -> dict:
         "status": "active",
         "allowed_channels": enabled_channels,
         "fee_bps": DEFAULT_APP_FEE_BPS,
-        "legacy_timeout_minutes": 5,
+        "timeout_minutes": 5,
         "default_notify_url": "",
         "default_return_url": "",
         "allowed_domains": "",
@@ -416,18 +408,9 @@ def update_app(db: Session, app: MerchantApp, payload: dict) -> tuple[MerchantAp
     return app, secrets_out
 
 
-def rotate_v2_secret(db: Session, app: MerchantApp) -> str:
-    secret = new_token("sk_", 24)
-    app.v2_key_id = "key_" + secrets.token_hex(8)
-    app.v2_secret_enc = encrypt_secret(secret)
-    publish_app(db, app)
-    db.flush()
-    return secret
-
-
-def rotate_legacy_secret(db: Session, app: MerchantApp) -> str:
-    secret = generate_legacy_key()
-    app.legacy_key_enc = encrypt_secret(secret)
+def rotate_secret(db: Session, app: MerchantApp) -> str:
+    secret = generate_key()
+    app.key_enc = encrypt_secret(secret)
     publish_app(db, app)
     db.flush()
     return secret

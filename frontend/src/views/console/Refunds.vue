@@ -29,7 +29,7 @@ const scope = useScopedLoader(load)
 
 <template>
   <div>
-    <div class="page-head"><div><span class="eyebrow">Refund ledger</span><h1>退款记录</h1><p>当前范围：{{ scope.scopeLabel }}。查看每笔退款的金额、原因和处理结果；处理中的退款会占用可退额度，只有明确成功才从商户收款中扣除。</p></div></div>
+    <div class="page-head"><div><span class="eyebrow">Refund ledger</span><h1>退款记录</h1><p>当前范围：{{ scope.scopeLabel }}。查看每笔退款的金额、原因和处理结果；处理中的退款会占用可退额度，只有明确成功才从收款中扣除。</p></div></div>
     <section class="panel">
       <div class="toolbar"><div class="filters"><button class="btn btn-sm" :class="status === '' ? 'btn-primary' : 'btn-ghost'" @click="change('')">全部</button><button class="btn btn-sm" :class="status === 'processing' ? 'btn-primary' : 'btn-ghost'" @click="change('processing')">退款中</button><button class="btn btn-sm" :class="status === 'succeeded' ? 'btn-primary' : 'btn-ghost'" @click="change('succeeded')">已退款</button><button class="btn btn-sm" :class="status === 'failed' ? 'btn-primary' : 'btn-ghost'" @click="change('failed')">退款失败</button></div><span class="spacer"></span><span class="muted" style="font-size:11px">共 {{ total }} 笔</span></div>
       <div class="data-table-wrap"><table class="data-table" v-loading="loading">

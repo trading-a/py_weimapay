@@ -13,11 +13,11 @@ defineProps<{ eyebrow: string; title: string; subtitle: string }>()
         </div>
         <div class="auth-quote">
           <span class="quote-mark">“</span>
-          <p>收款不是系统里一个绿色的点，而是一条清楚、可追溯、值得信任的链路。</p>
-          <div class="quote-by"><span>WM</span><div><b>微码支付</b><small>把复杂留给系统，把确定交给商户</small></div></div>
+          <p>每一笔收款，都应该查得清来路、看得见结果。</p>
+          <div class="quote-by"><span>WM</span><div><b>微码支付</b><small>把复杂留给我们，把确定交给商户</small></div></div>
         </div>
         <div class="auth-orbs"></div>
-        <div class="auth-brand-foot">安全连接 · 受控权限 · 结果可核验</div>
+        <div class="auth-brand-foot">安全登录 · 权限清晰 · 交易可查</div>
       </section>
       <section class="auth-form-wrap">
         <div class="auth-form">
@@ -55,4 +55,3 @@ defineProps<{ eyebrow: string; title: string; subtitle: string }>()
 .auth-sub { color:var(--muted); line-height:1.75; font-size:13px; margin-bottom:27px; }
 @media(max-width:780px){.auth-shell{grid-template-columns:1fr}.auth-brand{display:none}.auth-form-wrap{padding:38px 28px}.auth-shell{min-height:auto}.auth-page{padding:14px}}
 </style>
-

@@ -22,7 +22,6 @@ def _payment(db, publication, order_no, amount, channel, *, paid=True, created_a
         amount=amount,
         currency="CNY",
         description="stats",
-        api_mode="v2",
         channel=channel,
         notify_url="",
     )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+import re
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -56,6 +57,16 @@ class Settings(BaseSettings):
     def effective_master_key(self) -> str:
         return self.master_key or self.secret_key
 
+    @property
+    def public_contact(self) -> str:
+        """客服邮箱为空、格式无效或仍是示例地址时，不对外展示。"""
+        value = self.site_contact.strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            return ""
+        if value.lower().endswith("@example.com"):
+            return ""
+        return value
+
     def validate_runtime(self) -> None:
         if not self.production:
             return
@@ -71,6 +82,8 @@ class Settings(BaseSettings):
             raise RuntimeError("生产环境必须启用 WM_COOKIE_SECURE 并使用 HTTPS")
         if "dev-only" in self.platform_handoff_secret or len(self.platform_handoff_secret) < 24:
             raise RuntimeError("生产环境 WM_PLATFORM_HANDOFF_SECRET 必须替换为随机值")
+        if not self.public_contact:
+            raise RuntimeError("生产环境 WM_SITE_CONTACT 必须设置为真实可用的客服邮箱")
 
     @property
     def frontend_dist_path(self) -> Path | None:

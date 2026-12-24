@@ -22,7 +22,7 @@ def upgrade() -> None:
         "pay_app_push_logs",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("mid", sa.String(length=80), nullable=False),
-        sa.Column("legacy_type", sa.Integer(), nullable=True),
+        sa.Column("channel_type", sa.Integer(), nullable=True),
         sa.Column("price_text", sa.String(length=32), nullable=False),
         sa.Column("timestamp_text", sa.String(length=32), nullable=False),
         sa.Column("outcome", sa.String(length=32), nullable=False),

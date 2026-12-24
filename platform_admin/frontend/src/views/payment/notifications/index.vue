@@ -3,14 +3,14 @@
     <div class="page-header">
       <div>
         <h2>异步通知监控</h2>
-        <p>监控支付 / 退款事件向商户通知地址（V1 Webhook 或旧版 GET）投递的过程、数据包和确认结果。</p>
+        <p>监控支付成功通知向商户通知地址投递的过程、数据包和确认结果。</p>
       </div>
     </div>
     <el-alert
       type="info"
       :closable="false"
       show-icon
-      title="成功确认标准：旧版 GET 返回 HTTP 2xx 且正文去空白后严格等于 success；V1 Webhook 返回 HTTP 2xx。其他结果都会进入重试队列。"
+      title="成功确认标准：HTTP 2xx 且正文去空白后严格等于 success。其他结果都会进入重试队列。"
       style="margin-bottom: 14px"
     />
     <div class="summary-grid">
@@ -31,12 +31,6 @@
       </el-select>
       <el-select v-model="filters.event_type" clearable placeholder="全部事件" style="width: 160px">
         <el-option label="支付成功" value="payment.succeeded" />
-        <el-option label="退款成功" value="refund.succeeded" />
-        <el-option label="退款失败" value="refund.failed" />
-      </el-select>
-      <el-select v-model="filters.mode" clearable placeholder="全部方式" style="width: 130px">
-        <el-option label="V1 Webhook" value="v2" />
-        <el-option label="旧版 GET" value="legacy" />
       </el-select>
       <el-input v-model="filters.keyword" clearable placeholder="事件ID / 支付单 / 商户订单号" style="width: 230px" @keyup.enter="search" />
       <el-button type="primary" @click="search">查询</el-button>
@@ -73,9 +67,6 @@
             {{ row.payment_public_id || '—' }}
             <div class="sub">{{ row.merchant_order_no || '—' }}</div>
           </template>
-        </el-table-column>
-        <el-table-column label="方式" width="105">
-          <template #default="{ row }">{{ row.mode === 'legacy' ? '旧版 GET' : 'V1 Webhook' }}</template>
         </el-table-column>
         <el-table-column label="结果" width="110">
           <template #default="{ row }"><el-tag :type="jobTagType(row.status)">{{ jobStatusText(row.status) }}</el-tag></template>
@@ -150,7 +141,6 @@
           <el-descriptions :column="3" border size="small" class="detail-desc">
             <el-descriptions-item label="商户">{{ detail.merchant_name }}</el-descriptions-item>
             <el-descriptions-item label="应用">{{ detail.app_name }}</el-descriptions-item>
-            <el-descriptions-item label="投递方式">{{ detail.mode === 'legacy' ? '旧版 GET' : 'V1 Webhook' }}</el-descriptions-item>
             <el-descriptions-item label="支付单">{{ detail.payment_public_id || '—' }}</el-descriptions-item>
             <el-descriptions-item label="商户订单号">{{ detail.merchant_order_no || '—' }}</el-descriptions-item>
             <el-descriptions-item label="平台订单号">{{ detail.order_no || '—' }}</el-descriptions-item>
@@ -190,13 +180,13 @@
             <div class="packet-block">
               <label>请求 · {{ attempt.request_method }}</label>
               <code class="mono wrap">{{ attempt.request_url }}</code>
-              <p v-if="attempt.request_method === 'GET'" class="muted small">旧版 GET 的数据包在 URL 查询参数中；如包含 key 等敏感参数会显示为 REDACTED。</p>
+              <p v-if="attempt.request_method === 'GET'" class="muted small">GET 通知的数据包在 URL 查询参数中；如包含 key 等敏感参数会显示为 REDACTED。</p>
               <el-collapse>
                 <el-collapse-item title="请求头" name="request-headers">
                   <pre>{{ prettyJson(attempt.request_headers) }}</pre>
                 </el-collapse-item>
                 <el-collapse-item title="请求体" name="request-body">
-                  <pre>{{ attempt.request_body ? prettyJson(attempt.request_body) : '（旧版 GET 无请求体，数据在 URL 查询参数中）' }}</pre>
+                  <pre>{{ attempt.request_body ? prettyJson(attempt.request_body) : '（GET 通知无请求体，数据在 URL 查询参数中）' }}</pre>
                 </el-collapse-item>
               </el-collapse>
             </div>
@@ -247,7 +237,7 @@ const loading = ref(false)
 const page = ref(1)
 const pageSize = 20
 const summary = ref<Summary>({ total: 0, pending: 0, delivering: 0, retrying: 0, delivered: 0, failed: 0 })
-const filters = reactive({ status: '', event_type: '', mode: '', keyword: '' })
+const filters = reactive({ status: '', event_type: '', keyword: '' })
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<any>(null)
@@ -261,7 +251,7 @@ function jobTagType(status: string) {
   return ({ delivered: 'success', retrying: 'warning', delivering: 'warning', failed: 'danger', pending: 'info' } as Record<string, string>)[status] || 'info'
 }
 function eventLabel(type: string) {
-  return ({ 'payment.succeeded': '支付成功', 'refund.succeeded': '退款成功', 'refund.failed': '退款失败' } as Record<string, string>)[type] || type
+  return ({ 'payment.succeeded': '支付成功' } as Record<string, string>)[type] || type
 }
 function prettyJson(value: unknown): string {
   if (value === null || value === undefined || value === '') return ''
@@ -284,7 +274,6 @@ async function load() {
         page: page.value, page_size: pageSize,
         status: filters.status || undefined,
         event_type: filters.event_type || undefined,
-        mode: filters.mode || undefined,
         keyword: filters.keyword.trim() || undefined,
         ...scope.scopeParams.value,
       },
@@ -302,7 +291,7 @@ async function loadSummary() {
 }
 function search() { page.value = 1; load(); loadSummary() }
 function resetFilters() {
-  filters.status = ''; filters.event_type = ''; filters.mode = ''; filters.keyword = ''
+  filters.status = ''; filters.event_type = ''; filters.keyword = ''
   search()
 }
 async function loadDetail(jobId: number) {
