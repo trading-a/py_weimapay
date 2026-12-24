@@ -21,19 +21,23 @@ from app.core.timeutil import iso_utc, local_day_start_utc, now_utc
 from app.models import (
     AppPushLog,
     AuditLog,
+    BrowserSession,
     ChannelAccount,
     Merchant,
     MerchantApp,
+    MerchantMember,
     NotificationAttempt,
     NotificationJob,
     Payment,
     PaymentAttempt,
     QrCode,
     Refund,
+    User,
 )
 from app.services.control import republish_all, republish_merchant, serialize_merchant
 from app.services.internal_client import gateway_request
 from app.services.notifications import redact_notification_url
+from app.services.permissions import MERCHANT_ROLE_LABELS
 from app.services.payments import (
     money_from_decimal,
     serialize_attempt,
@@ -88,6 +92,50 @@ def _audit(
 
 def _merchant_names(db: Session) -> dict[int, str]:
     return {row.id: row.name for row in db.scalars(select(Merchant))}
+
+
+MERCHANT_USER_STATUSES = ("active", "disabled")
+
+
+def _merchant_user_memberships(
+    db: Session, user_ids: list[int]
+) -> dict[int, list[dict]]:
+    result: dict[int, list[dict]] = {user_id: [] for user_id in user_ids}
+    if not user_ids:
+        return result
+    rows = db.execute(
+        select(MerchantMember, Merchant)
+        .join(Merchant, Merchant.id == MerchantMember.merchant_id)
+        .where(MerchantMember.user_id.in_(user_ids))
+        .order_by(MerchantMember.id)
+    ).all()
+    for member, merchant in rows:
+        result[member.user_id].append(
+            {
+                "id": member.id,
+                "merchant_id": merchant.id,
+                "merchant_public_id": merchant.public_id,
+                "merchant_name": merchant.name,
+                "merchant_status": merchant.status,
+                "role": member.role,
+                "role_label": MERCHANT_ROLE_LABELS.get(member.role, member.role),
+                "created_at": iso_utc(member.created_at),
+            }
+        )
+    return result
+
+
+def _merchant_user_view(user: User, memberships: list[dict]) -> dict:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "display_name": user.display_name,
+        "status": user.status,
+        "last_login_at": iso_utc(user.last_login_at),
+        "created_at": iso_utc(user.created_at),
+        "membership_count": len(memberships),
+        "memberships": memberships,
+    }
 
 
 def _enrich_payment(db: Session, payment: Payment) -> dict:
@@ -358,6 +406,100 @@ def suspend_merchant(
     )
     db.commit()
     return success(serialize_merchant(merchant), "商户已暂停")
+
+
+@router.get("/merchant-users", summary="商户用户列表")
+def merchant_users(
+    q: str | None = None,
+    status: str | None = None,
+    merchant_id: int | None = None,
+    role: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant_user:list")),
+):
+    member_scope = select(MerchantMember.user_id)
+    if merchant_id:
+        member_scope = member_scope.where(MerchantMember.merchant_id == merchant_id)
+    if role:
+        member_scope = member_scope.where(MerchantMember.role == role)
+    stmt = select(User).where(User.id.in_(member_scope))
+    if status:
+        stmt = stmt.where(User.status == status)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        merchant_user_ids = (
+            select(MerchantMember.user_id)
+            .join(Merchant, Merchant.id == MerchantMember.merchant_id)
+            .where(or_(Merchant.name.like(term), Merchant.public_id.like(term)))
+        )
+        stmt = stmt.where(
+            or_(
+                User.email.like(term),
+                User.display_name.like(term),
+                User.id.in_(merchant_user_ids),
+            )
+        )
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(
+        db.scalars(stmt.order_by(User.id.desc()).offset((page - 1) * page_size).limit(page_size))
+    )
+    memberships = _merchant_user_memberships(db, [row.id for row in rows])
+    items = [_merchant_user_view(row, memberships.get(row.id, [])) for row in rows]
+    return _page(items, total, page, page_size)
+
+
+@router.patch("/merchant-users/{user_id}/status", summary="启用或停用商户用户")
+@operation_log(module="商户用户", action="启用/停用商户用户", perm_code="payment:merchant_user:manage")
+def edit_merchant_user_status(
+    request: Request,
+    user_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant_user:manage")),
+):
+    user = db.get(User, user_id)
+    if (
+        user is None
+        or db.scalar(
+            select(MerchantMember.id).where(MerchantMember.user_id == user_id).limit(1)
+        )
+        is None
+    ):
+        raise NotFoundError("商户用户不存在")
+    status = str(payload.get("status") or "")
+    if status not in MERCHANT_USER_STATUSES:
+        raise BusinessError("用户状态不正确")
+    reason = str(payload.get("reason") or "").strip()
+    if status == "disabled" and not reason:
+        raise BusinessError("请填写停用原因")
+    if user.status != status:
+        user.status = status
+        if status == "disabled":
+            revoked_at = now_utc()
+            for browser_session in db.scalars(
+                select(BrowserSession).where(
+                    BrowserSession.user_id == user.id,
+                    BrowserSession.revoked_at.is_(None),
+                )
+            ):
+                browser_session.revoked_at = revoked_at
+        _audit(
+            db,
+            auth,
+            "merchant_user.disable" if status == "disabled" else "merchant_user.enable",
+            target_type="merchant_user",
+            target_id=str(user.id),
+            detail=f"{user.email}：{reason}" if reason else user.email,
+            request=request,
+        )
+        db.commit()
+    memberships = _merchant_user_memberships(db, [user.id])
+    return success(
+        _merchant_user_view(user, memberships.get(user.id, [])),
+        "商户用户已停用" if status == "disabled" else "商户用户已启用",
+    )
 
 
 @router.get("/channels", summary="支付渠道")

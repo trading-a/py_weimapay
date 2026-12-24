@@ -36,13 +36,23 @@ PAYMENT_MENUS = [
                 "buttons": [("审核/暂停商户", "payment:merchant:review")],
             },
             {
+                "name": "商户用户",
+                "type": MenuType.MENU,
+                "path": "/payment/merchant-users",
+                "component": "payment/merchant-users/index",
+                "icon": "UserFilled",
+                "permission": "payment:merchant_user:list",
+                "sort": 2,
+                "buttons": [("停用/启用商户用户", "payment:merchant_user:manage")],
+            },
+            {
                 "name": "支付渠道",
                 "type": MenuType.MENU,
                 "path": "/payment/channels",
                 "component": "payment/channels/index",
                 "icon": "Connection",
                 "permission": "payment:channel:list",
-                "sort": 2,
+                "sort": 3,
                 "buttons": [("调整渠道", "payment:channel:manage")],
             },
             {
@@ -52,7 +62,7 @@ PAYMENT_MENUS = [
                 "component": "payment/apps/index",
                 "icon": "Grid",
                 "permission": "payment:app:list",
-                "sort": 3,
+                "sort": 4,
             },
             {
                 "name": "支付订单",
@@ -61,7 +71,7 @@ PAYMENT_MENUS = [
                 "component": "payment/payments/index",
                 "icon": "Tickets",
                 "permission": "payment:payment:list",
-                "sort": 4,
+                "sort": 5,
                 "buttons": [("平台发起退款", "payment:refund:create")],
             },
             {
@@ -71,7 +81,7 @@ PAYMENT_MENUS = [
                 "component": "payment/refunds/index",
                 "icon": "RefreshLeft",
                 "permission": "payment:refund:list",
-                "sort": 5,
+                "sort": 6,
             },
             {
                 "name": "异步通知监控",
@@ -80,7 +90,7 @@ PAYMENT_MENUS = [
                 "component": "payment/notifications/index",
                 "icon": "Bell",
                 "permission": "payment:notification:list",
-                "sort": 6,
+                "sort": 7,
                 "buttons": [("重发通知", "payment:notification:resend")],
             },
             {
@@ -90,7 +100,7 @@ PAYMENT_MENUS = [
                 "component": "payment/qrcodes/index",
                 "icon": "Picture",
                 "permission": "payment:qrcode:list",
-                "sort": 9,
+                "sort": 10,
                 "buttons": [("管理二维码", "payment:qrcode:manage")],
             },
             {
@@ -100,7 +110,7 @@ PAYMENT_MENUS = [
                 "component": "payment/statistics/index",
                 "icon": "TrendCharts",
                 "permission": "payment:statistics:view",
-                "sort": 10,
+                "sort": 11,
             },
             {
                 "name": "业务审计",
@@ -109,7 +119,7 @@ PAYMENT_MENUS = [
                 "component": "payment/audit/index",
                 "icon": "Document",
                 "permission": "payment:audit:list",
-                "sort": 11,
+                "sort": 12,
             },
             {
                 "name": "AppPush 监控",
@@ -118,7 +128,7 @@ PAYMENT_MENUS = [
                 "component": "payment/app-push/index",
                 "icon": "Cellphone",
                 "permission": "payment:app_push:list",
-                "sort": 7,
+                "sort": 8,
             },
             {
                 "name": "AppPush 协议说明",
@@ -127,7 +137,7 @@ PAYMENT_MENUS = [
                 "component": "payment/app-push-protocol/index",
                 "icon": "Lock",
                 "permission": "payment:app_push:docs",
-                "sort": 8,
+                "sort": 9,
             },
         ],
     }

@@ -4,11 +4,21 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
+from admin_framework.db.session import SessionLocal as AdminSession
+from admin_framework.models.menu import Menu
 from app.core.db import SessionLocal
 from app.core.frontend_host import mount_spa_frontend
 from app.core.timeutil import now_utc
-from app.models import AppPushLog, NotificationAttempt, NotificationJob
+from app.models import (
+    AppPushLog,
+    AuditLog,
+    BrowserSession,
+    NotificationAttempt,
+    NotificationJob,
+    User,
+)
 
 
 def _admin_login(client):
@@ -250,3 +260,119 @@ def test_platform_frontend_and_api_share_one_port(tmp_path):
     )
     with TestClient(unbuilt_app) as client:
         assert client.get("/").status_code == 404
+
+
+def test_admin_merchant_users_listing_and_status(admin_client, merchant_client, env):
+    assert admin_client.get("/api/v1/payment-admin/merchant-users").status_code == 401
+    headers = _admin_login(admin_client)
+
+    listing = admin_client.get("/api/v1/payment-admin/merchant-users", headers=headers)
+    assert listing.status_code == 200, listing.text
+    items = listing.json()["data"]["items"]
+    owner = next(item for item in items if item["email"] == "owner@split.test")
+    assert owner["status"] == "active"
+    assert owner["membership_count"] == 1
+    assert owner["memberships"][0]["merchant_id"] == env["merchant_id"]
+    assert owner["memberships"][0]["merchant_name"] == "拆分测试商户"
+    assert owner["memberships"][0]["role"] == "owner"
+    # 仅有平台入口标记、没有商户成员关系的账号不属于商户用户。
+    assert all(item["email"] != env["marker_email"] for item in items)
+
+    by_keyword = admin_client.get(
+        "/api/v1/payment-admin/merchant-users",
+        headers=headers,
+        params={"q": "拆分测试"},
+    )
+    assert by_keyword.status_code == 200, by_keyword.text
+    assert [item["email"] for item in by_keyword.json()["data"]["items"]] == ["owner@split.test"]
+    by_role = admin_client.get(
+        "/api/v1/payment-admin/merchant-users",
+        headers=headers,
+        params={"role": "finance"},
+    )
+    assert by_role.status_code == 200
+    assert all(
+        membership["role"] == "finance"
+        for item in by_role.json()["data"]["items"]
+        for membership in item["memberships"]
+    )
+
+    login = merchant_client.post(
+        "/api/auth/login", json={"email": "owner@split.test", "password": "Owner@123456"}
+    )
+    assert login.status_code == 200, login.text
+
+    no_reason = admin_client.patch(
+        f"/api/v1/payment-admin/merchant-users/{owner['id']}/status",
+        headers=headers,
+        json={"status": "disabled"},
+    )
+    assert no_reason.status_code == 400
+    bad_status = admin_client.patch(
+        f"/api/v1/payment-admin/merchant-users/{owner['id']}/status",
+        headers=headers,
+        json={"status": "deleted", "reason": "不存在"},
+    )
+    assert bad_status.status_code == 400
+
+    disabled = admin_client.patch(
+        f"/api/v1/payment-admin/merchant-users/{owner['id']}/status",
+        headers=headers,
+        json={"status": "disabled", "reason": "平台测试停用"},
+    )
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json()["data"]["status"] == "disabled"
+    assert disabled.json()["data"]["membership_count"] == 1
+
+    blocked_login = merchant_client.post(
+        "/api/auth/login", json={"email": "owner@split.test", "password": "Owner@123456"}
+    )
+    assert blocked_login.status_code == 403
+    assert merchant_client.get("/api/auth/me").status_code == 401
+
+    with SessionLocal() as db:
+        assert db.get(User, owner["id"]).status == "disabled"
+        sessions = list(
+            db.scalars(select(BrowserSession).where(BrowserSession.user_id == owner["id"]))
+        )
+        assert sessions and all(session.revoked_at is not None for session in sessions)
+        audit = db.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "merchant_user.disable",
+                AuditLog.target_id == str(owner["id"]),
+            )
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit is not None
+        assert audit.actor_type == "platform_admin"
+        assert audit.detail == "owner@split.test：平台测试停用"
+
+    enabled = admin_client.patch(
+        f"/api/v1/payment-admin/merchant-users/{owner['id']}/status",
+        headers=headers,
+        json={"status": "active", "reason": "平台测试恢复"},
+    )
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["data"]["status"] == "active"
+    restored_login = merchant_client.post(
+        "/api/auth/login", json={"email": "owner@split.test", "password": "Owner@123456"}
+    )
+    assert restored_login.status_code == 200, restored_login.text
+
+
+def test_payment_menu_seed_includes_merchant_users(env):
+    from scripts.seed_payment_menus import seed_payment_menus
+
+    seed_payment_menus()
+    with AdminSession() as db:
+        menu = db.scalar(
+            select(Menu).where(Menu.permission == "payment:merchant_user:list")
+        )
+        assert menu is not None
+        assert menu.path == "/payment/merchant-users"
+        assert menu.component == "payment/merchant-users/index"
+        button = db.scalar(
+            select(Menu).where(Menu.permission == "payment:merchant_user:manage")
+        )
+        assert button is not None
