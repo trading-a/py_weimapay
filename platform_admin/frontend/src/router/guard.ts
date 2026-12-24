@@ -27,7 +27,8 @@ export function setupRouterGuard(router: Router) {
             to.path === '/' ||
             (to.path === '/dashboard' &&
               !permission.routes.some((route) => route.path === '/dashboard'))
-          return { path: needsHome ? authorizedHome() : to.fullPath, replace: true }
+          if (needsHome) return { path: authorizedHome(), replace: true }
+          return { path: to.path, query: to.query, hash: to.hash, replace: true }
         } catch {
           auth.reset()
           permission.reset()

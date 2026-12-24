@@ -2,18 +2,19 @@ from __future__ import annotations
 
 import logging
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
 from app.core.db import engine
 from app.core.errors import AppError
+from app.core.frontend_host import mount_spa_frontend
 from app.management.console import router as console_router
 from app.management.docs import router as docs_router
 from app.management.public import router as public_router
@@ -23,7 +24,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("weimapay.management")
 
 
-def create_app() -> FastAPI:
+def create_app(frontend_dist: str | Path | None = None) -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="Weimapay Management",
@@ -112,26 +113,13 @@ def create_app() -> FastAPI:
             )
         return {"status": "ok", "service": "management"}
 
-    dist = settings.frontend_dist_path
-    if dist and (dist / "index.html").exists():
-        assets = dist / "assets"
-        if assets.is_dir():
-            app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
-
-        @app.get("/{full_path:path}", include_in_schema=False)
-        def frontend(full_path: str):
-            if full_path.startswith(("api/", "healthz", "readyz")):
-                raise HTTPException(status_code=404)
-            candidate = (dist / full_path).resolve()
-            try:
-                candidate.relative_to(dist.resolve())
-            except ValueError as exc:
-                raise HTTPException(status_code=404) from exc
-            if full_path and candidate.is_file():
-                return FileResponse(candidate)
-            return FileResponse(dist / "index.html")
-
-    else:
+    dist = Path(frontend_dist).resolve() if frontend_dist else settings.frontend_dist_path
+    frontend_mounted = dist is not None and mount_spa_frontend(
+        app,
+        dist,
+        reserved_first_segments={"api", "healthz", "readyz"},
+    )
+    if not frontend_mounted:
 
         @app.get("/", include_in_schema=False)
         def frontend_missing():

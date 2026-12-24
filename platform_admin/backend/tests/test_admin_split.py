@@ -6,9 +6,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.db import SessionLocal
+from app.core.frontend_host import mount_spa_frontend
 from app.core.timeutil import now_utc
 from app.models import AppPushLog, NotificationAttempt, NotificationJob
-from frontend_host import mount_platform_frontend
 
 
 def _admin_login(client):
@@ -218,11 +218,15 @@ def test_platform_frontend_and_api_share_one_port(tmp_path):
     def health():
         return {"status": "ok"}
 
-    assert mount_platform_frontend(test_app, dist) is True
+    reserved = {"api", "docs", "redoc", "openapi.json", "health", "ready"}
+    assert mount_spa_frontend(test_app, dist, reserved_first_segments=reserved) is True
     with TestClient(test_app) as client:
         root = client.get("/")
         assert root.status_code == 200
         assert root.text == index_html
+        head = client.head("/")
+        assert head.status_code == 200
+        assert head.content == b""
 
         deep_link = client.get("/payment/app-push?outcome=accepted")
         assert deep_link.status_code == 200
@@ -237,8 +241,12 @@ def test_platform_frontend_and_api_share_one_port(tmp_path):
         assert client.get("/docs").status_code == 404
         assert client.get("/assets/missing.js").status_code == 404
         assert client.get("/missing.png").status_code == 404
+        assert client.get("/%2e%2e/README.md").status_code == 404
 
     unbuilt_app = FastAPI()
-    assert mount_platform_frontend(unbuilt_app, tmp_path / "missing-dist") is False
+    assert (
+        mount_spa_frontend(unbuilt_app, tmp_path / "missing-dist", reserved_first_segments=reserved)
+        is False
+    )
     with TestClient(unbuilt_app) as client:
         assert client.get("/").status_code == 404
