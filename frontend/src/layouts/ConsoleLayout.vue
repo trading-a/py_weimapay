@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown, Bell, Cellphone, DataAnalysis, Fold, Grid,
-  RefreshLeft, Setting, Shop, SwitchButton, Tickets, User, Picture, TrendCharts, Reading, OfficeBuilding, Download,
+  RefreshLeft, Setting, Shop, SwitchButton, Tickets, User, Picture, TrendCharts, OfficeBuilding, Reading, Download,
 } from '@element-plus/icons-vue'
 import BrandMark from '../components/BrandMark.vue'
 import AppScopePicker from '../components/AppScopePicker.vue'
@@ -31,8 +31,11 @@ const roleLabel = computed(() => {
 const initial = computed(() => (auth.displayName || 'U').slice(0, 1))
 const pageTitle = computed(() => (route.meta.title as string) || '控制台')
 
-const navGroups = computed(() => {
-  const run = []
+interface NavLink { label: string; icon: Component; to?: string; href?: string; need?: string }
+interface NavGroup { label: string; items: NavLink[]; externalItems?: NavLink[] }
+
+const navGroups = computed<NavGroup[]>(() => {
+  const run: NavGroup[] = []
   if (hasMerchant.value) {
     run.push({ label: '商户经营', items: [
       { to: '/console', label: '经营概览', icon: DataAnalysis },
@@ -47,15 +50,15 @@ const navGroups = computed(() => {
       { to: '/console/apps', label: '应用管理', icon: Grid, need: 'merchant:apps:read' },
       { to: '/console/members', label: '成员管理', icon: User, need: 'merchant:members:read' },
       { to: '/console/settings', label: '商户设置', icon: Setting, need: 'merchant:settings:manage' },
+    ], externalItems: [
+      { href: '/docs', label: '接口文档', icon: Reading },
+      { href: '/downloads', label: '下载中心', icon: Download },
     ] })
   }
-  run.push({ label: '个人账号', items: [
-    { to: '/console/account', label: '账号设置', icon: User },
-  ] })
   return run.map((group) => ({
     ...group,
     items: group.items.filter((item) => !item.need || auth.can(item.need)),
-  })).filter((group) => group.items.length)
+  })).filter((group) => group.items.length || group.externalItems?.length)
 })
 
 function isActive(path: string): boolean {
@@ -129,21 +132,12 @@ onMounted(async () => {
       <nav class="side-nav">
         <div v-for="group in navGroups" :key="group.label" class="nav-group">
           <span class="nav-caption">{{ group.label }}</span>
-          <router-link v-for="item in group.items" :key="item.to" :to="item.to" class="nav-item" :class="{ active: isActive(item.to) }">
+          <router-link v-for="item in group.items" :key="item.to" :to="item.to || ''" class="nav-item" :class="{ active: isActive(item.to || '') }">
             <component :is="item.icon" class="nav-icon" /><span>{{ item.label }}</span>
-            <i v-if="isActive(item.to)"></i>
+            <i v-if="isActive(item.to || '')"></i>
           </router-link>
-        </div>
-        <div class="nav-group docs-nav-group">
-          <span class="nav-caption">开发文档</span>
-          <a href="/docs/legacy-api" target="_blank" rel="noopener" class="nav-item">
-            <Reading class="nav-icon" /><span>旧版接口文档</span><span class="nav-ext">↗</span>
-          </a>
-          <a href="/docs/api-v1" target="_blank" rel="noopener" class="nav-item">
-            <Reading class="nav-icon" /><span>V1 接口文档</span><span class="nav-ext">↗</span>
-          </a>
-          <a href="/downloads" target="_blank" rel="noopener" class="nav-item">
-            <Download class="nav-icon" /><span>下载中心</span><span class="nav-ext">↗</span>
+          <a v-for="item in group.externalItems || []" :key="item.href" :href="item.href" target="_blank" rel="noopener" class="nav-item">
+            <component :is="item.icon" class="nav-icon" /><span>{{ item.label }}</span><span class="nav-ext">↗</span>
           </a>
         </div>
         <router-link v-if="!hasMerchant && !auth.me?.platform_admin_entry" to="/console" class="nav-item"><Shop class="nav-icon" /><span>创建商户</span></router-link>
@@ -211,7 +205,6 @@ onMounted(async () => {
 .nav-item.active { color:#fff; background:rgba(255,255,255,.085); font-weight:650; }
 .nav-item.active i { position:absolute; left:0; top:11px; bottom:11px; width:2px; border-radius:2px; background:#dfa171; }
 .nav-ext { margin-left:auto; color:#718b7c; font-size:11px; }
-.docs-nav-group { border-top:1px solid rgba(255,255,255,.07); padding-top:16px; }
 .nav-icon { width:15px; height:15px; opacity:.75; } .nav-item.active .nav-icon { opacity:1; color:#e6b48f; }
 .side-bottom { margin-top:auto; }
 .env-badge { display:flex; align-items:center; gap:9px; padding:11px 10px; border:1px solid rgba(255,255,255,.07); border-radius:10px; margin-bottom:12px; }
