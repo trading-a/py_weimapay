@@ -150,7 +150,7 @@ const steps = [
 .hero-inner { position:relative; width:min(1180px,calc(100% - 48px)); margin:0 auto; display:grid; grid-template-columns:1.04fr .96fr; gap:40px; padding:86px 0 94px; align-items:center; }
 .hero-pill { display:inline-flex; align-items:center; gap:9px; padding:7px 13px; border:1px solid rgba(225,239,225,.18); background:rgba(255,255,255,.045); border-radius:999px; color:#bcd0c1; font-size:11px; letter-spacing:.03em; margin-bottom:27px; }
 .hero-pill span { width:6px; height:6px; border-radius:50%; background:#e0a06e; box-shadow:0 0 0 4px rgba(224,160,110,.12); }
-.hero h1 { font-family:var(--serif); font-size:clamp(44px,5.2vw,72px); line-height:1.15; font-weight:600; letter-spacing:-.045em; margin-bottom:24px; }
+.hero h1 { font-family:var(--serif); font-size:clamp(38px,4.2vw,56px); line-height:1.2; font-weight:600; letter-spacing:-.04em; margin-bottom:24px; }
 .hero h1 span { color:#e3a475; position:relative; }
 .hero-lead { max-width:540px; font-size:16px; line-height:1.9; color:#b7c9bd; margin-bottom:32px; }
 .hero-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
@@ -252,5 +252,5 @@ const steps = [
   .flow-wrap{grid-template-columns:1fr;gap:40px;padding:40px 30px}.pricing{grid-template-columns:1fr;gap:45px}.channels-strip{padding:18px 0}.strip-inner{align-items:flex-start;flex-direction:column;gap:14px}
   .hero-trust{gap:17px;flex-wrap:wrap;flex-direction:column;margin-top:35px}.hero-trust div{display:flex;gap:10px;align-items:center}.hero-trust b{margin:0}
 }
-@media(max-width:560px){.hero-inner,.section,.footer-inner,.strip-inner{width:calc(100% - 30px)}.hero-inner{padding:47px 0 56px}.hero h1{font-size:42px}.flow-wrap{padding:32px 22px}.price-card{transform:none}.section h2{font-size:33px}.footer-links{flex-wrap:wrap}}
+@media(max-width:560px){.hero-inner,.section,.footer-inner,.strip-inner{width:calc(100% - 30px)}.hero-inner{padding:47px 0 56px}.hero h1{font-size:34px}.flow-wrap{padding:32px 22px}.price-card{transform:none}.section h2{font-size:33px}.footer-links{flex-wrap:wrap}}
 </style>
