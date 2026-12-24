@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import MarkdownIt from 'markdown-it'
-import BrandMark from '../components/BrandMark.vue'
+import SiteHeader from '../components/SiteHeader.vue'
 import http from '../api/http'
 import { useAuthStore } from '../stores/auth'
 
@@ -171,26 +171,24 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="docs-page">
-    <header class="docs-nav">
-      <div class="docs-nav-inner">
-        <router-link to="/" class="docs-brand"><BrandMark /><span>微码支付<small>DEVELOPER DOCS</small></span></router-link>
-        <nav class="docs-top-links">
-          <router-link to="/">首页</router-link>
-          <router-link to="/docs" class="active">接口文档</router-link>
-          <router-link to="/downloads">工具下载</router-link>
-          <a href="/#flow">接入流程</a>
-        </nav>
-        <router-link class="btn btn-primary btn-sm" :to="auth.me ? '/console' : '/login'">{{ auth.me ? '进入控制台' : '登录 / 开始接入' }}</router-link>
-      </div>
-    </header>
+    <SiteHeader />
 
     <div class="docs-shell">
       <aside class="docs-side">
-        <div class="side-title">
-          <span class="eyebrow">Integration guide</span>
-          <h1>接口文档</h1>
-          <p>面向开发者的接入说明，按示例完成接入。</p>
-        </div>
+        <span class="eyebrow">Integration guide</span>
+        <p class="side-desc">面向开发者的接入说明，按示例完成接入。</p>
+        <nav class="side-nav" aria-label="接口文档导航">
+          <router-link to="/docs/api" class="side-link active">
+            <span class="side-link-no">01</span>
+            <strong>接口文档</strong>
+            <span class="side-link-arrow" aria-hidden="true">↗</span>
+          </router-link>
+          <router-link to="/downloads" class="side-link">
+            <span class="side-link-no">02</span>
+            <strong>工具下载</strong>
+            <span class="side-link-arrow" aria-hidden="true">↗</span>
+          </router-link>
+        </nav>
       </aside>
 
       <main class="doc-main">
@@ -225,16 +223,17 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .docs-page { min-height:100vh; background:#f4f2ea; color:#243a2d; }
-.docs-nav { height:74px; background:rgba(247,245,238,.94); border-bottom:1px solid rgba(30,60,45,.1); backdrop-filter:blur(12px); position:sticky; top:0; z-index:30; }
-.docs-nav-inner { width:min(1380px,calc(100% - 48px)); height:100%; margin:auto; display:flex; align-items:center; gap:38px; }
-.docs-brand { display:flex; align-items:center; gap:10px; color:var(--green-950); font-size:17px; font-weight:700; letter-spacing:-.02em; flex:0 0 auto; }
-.docs-brand small { display:block; font-size:8px; letter-spacing:.15em; color:#809184; margin-top:2px; font-weight:650; }
-.docs-top-links { display:flex; gap:26px; flex:1; color:#66766b; font-size:12px; }
-.docs-top-links a { padding:7px 0; }.docs-top-links a:hover,.docs-top-links a.active { color:var(--green-800); }.docs-top-links a.active { font-weight:650; position:relative; }.docs-top-links a.active::after { content:""; position:absolute; left:0; right:0; bottom:0; height:2px; background:#d79567; border-radius:2px; }
-.docs-shell { width:min(1380px,calc(100% - 48px)); margin:0 auto; display:grid; grid-template-columns:242px minmax(0,1fr) 195px; gap:34px; align-items:start; padding:39px 0 70px; }
-.docs-side { position:sticky; top:105px; }
-.side-title h1 { font-family:var(--serif); font-size:35px; font-weight:600; letter-spacing:-.04em; margin:9px 0 10px; }
-.side-title p { color:#7b877e; font-size:11px; line-height:1.9; margin:0 0 24px; }
+.docs-shell { width:min(1180px,calc(100% - 48px)); margin:0 auto; display:grid; grid-template-columns:242px minmax(0,1fr) 195px; gap:34px; align-items:start; padding:39px 0 70px; }
+.docs-side { position:sticky; top:24px; }
+.side-desc { color:#7b877e; font-size:11px; line-height:1.9; margin:10px 0 20px; }
+.side-nav { display:flex; flex-direction:column; gap:7px; }
+.side-link { display:flex; align-items:center; gap:10px; padding:13px 14px; border:1px solid #e5e2d6; border-radius:11px; background:#faf8f1; color:#52655a; transition:.16s; }
+.side-link:hover { border-color:#c8d1c4; color:var(--green-800); background:#fffdf7; }
+.side-link.active { background:#143c31; border-color:#143c31; color:#f4f0e3; box-shadow:0 11px 25px rgba(20,60,49,.13); }
+.side-link-no { font-family:Consolas,monospace; color:#a3a595; font-size:9px; letter-spacing:.04em; flex:0 0 auto; }
+.side-link.active .side-link-no { color:#95b5a2; }
+.side-link strong { flex:1; font-family:var(--serif); font-size:17px; font-weight:600; line-height:1.35; }
+.side-link-arrow { color:#b7835c; font-size:14px; flex:0 0 auto; }
 .doc-library { display:flex; flex-direction:column; gap:8px; }
 .doc-pick { display:block; width:100%; text-align:left; border:1px solid transparent; border-radius:12px; padding:13px 13px 14px; background:transparent; cursor:pointer; color:#627168; transition:.16s; }
 .doc-pick:hover { background:#faf8f1; border-color:#e5e2d6; }
@@ -256,8 +255,8 @@ onBeforeUnmount(() => {
 .doc-heading p { color:#748176; line-height:1.85; font-size:12px; margin:0; max-width:720px; }
 .doc-content { background:#fffdf7; border:1px solid #e7e3d5; border-radius:0 0 20px 20px; padding:9px 48px 45px; font-size:13px; line-height:1.9; color:#405248; overflow:hidden; }
 .doc-content :deep(h1) { display:none; }
-.doc-content :deep(h2) { font-family:var(--serif); font-size:25px; line-height:1.4; letter-spacing:-.025em; font-weight:600; color:#193e31; margin:41px 0 16px; padding-top:26px; border-top:1px solid #ece8dc; scroll-margin-top:95px; }
-.doc-content :deep(h3) { font-size:15px; font-weight:700; color:#2d5142; margin:28px 0 11px; scroll-margin-top:95px; }
+.doc-content :deep(h2) { font-family:var(--serif); font-size:25px; line-height:1.4; letter-spacing:-.025em; font-weight:600; color:#193e31; margin:41px 0 16px; padding-top:26px; border-top:1px solid #ece8dc; scroll-margin-top:24px; }
+.doc-content :deep(h3) { font-size:15px; font-weight:700; color:#2d5142; margin:28px 0 11px; scroll-margin-top:24px; }
 .doc-content :deep(p) { margin:12px 0; }
 .doc-content :deep(a) { color:#1c7356; text-decoration:underline; text-decoration-color:#a8c7b3; text-underline-offset:3px; }
 .doc-content :deep(strong) { color:#223e30; font-weight:700; }
@@ -276,7 +275,7 @@ onBeforeUnmount(() => {
 .doc-tail { margin-top:16px; }
 .next-doc { display:block; background:#143c31; color:#eef3e8; border-radius:12px; padding:17px 20px; transition:.18s; }.next-doc:hover { transform:translateY(-2px); box-shadow:0 12px 27px rgba(23,54,41,.15); }
 .next-doc span { display:block; color:#94b29f; font-size:9px; letter-spacing:.08em; margin-bottom:5px; }.next-doc strong { font-family:var(--serif); font-size:18px; font-weight:600; }
-.doc-toc { position:sticky; top:105px; max-height:calc(100vh - 130px); overflow-y:auto; padding-top:6px; }
+.doc-toc { position:sticky; top:24px; max-height:calc(100vh - 48px); overflow-y:auto; padding-top:6px; }
 .toc-title { display:block; color:#8d9a90; font-size:9px; letter-spacing:.14em; font-weight:700; margin-bottom:12px; }
 .toc-item { display:block; width:100%; border:0; border-left:1px solid #dddcd0; background:transparent; text-align:left; color:#7b887e; font-size:11px; line-height:1.6; padding:7px 0 7px 13px; cursor:pointer; transition:.15s; }
 .toc-item:hover { color:#236951; border-left-color:#97b8a2; }.toc-item.level-3 { padding-left:24px; font-size:10px; }.toc-item.active { color:#195d45; border-left:2px solid #24664f; font-weight:650; margin-left:-1px; }
@@ -287,9 +286,9 @@ onBeforeUnmount(() => {
 @keyframes spin { to { transform:rotate(360deg); } }
 @media(max-width:1120px){.docs-shell{grid-template-columns:220px minmax(0,1fr);}.doc-toc{display:none}.doc-heading{padding-left:34px;padding-right:34px}.doc-content{padding-left:34px;padding-right:34px}}
 @media(max-width:800px){
-  .docs-nav-inner{width:calc(100% - 30px);gap:15px}.docs-top-links{display:none}.docs-nav-inner>.btn{margin-left:auto}
   .docs-shell{display:block;width:calc(100% - 30px);padding-top:24px}.docs-side{position:static;margin-bottom:24px}
-  .side-title p{margin-bottom:17px}.doc-library{flex-direction:row;overflow-x:auto;padding-bottom:5px}.doc-pick{flex:0 0 218px}.doc-pick small{display:none}.single-source{display:none}
+  .side-desc{margin-bottom:14px}.side-nav{flex-direction:row}.side-link{flex:1;padding:11px 13px}.side-link strong{font-size:15px}
+  .doc-library{flex-direction:row;overflow-x:auto;padding-bottom:5px}.doc-pick{flex:0 0 218px}.doc-pick small{display:none}.single-source{display:none}
   .doc-heading{padding:24px 22px 21px}.doc-heading h1{font-size:30px}.doc-content{padding:7px 22px 31px}.doc-content :deep(h2){font-size:22px;margin-top:32px}.doc-content :deep(pre){padding:16px 15px;font-size:11px}
 }
 </style>

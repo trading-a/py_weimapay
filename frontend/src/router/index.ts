@@ -3,7 +3,11 @@ import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (to, _from, savedPosition) => {
+    if (savedPosition) return savedPosition
+    if (to.hash && to.path === '/') return { el: to.hash, top: 16 }
+    return { top: 0 }
+  },
   routes: [
     { path: '/', name: 'portal', component: () => import('../views/Portal.vue') },
     { path: '/downloads', name: 'downloads', component: () => import('../views/Downloads.vue'), meta: { title: '下载中心' } },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import BrandMark from '../components/BrandMark.vue'
+import SiteHeader from '../components/SiteHeader.vue'
 import http from '../api/http'
 import { useAuthStore } from '../stores/auth'
 
@@ -63,17 +63,7 @@ onMounted(async () => {
 
 <template>
   <div class="downloads-page">
-    <header class="dl-nav">
-      <div class="dl-nav-inner">
-        <router-link to="/" class="dl-brand"><BrandMark /><span>微码支付<small>DOWNLOAD CENTER</small></span></router-link>
-        <nav class="dl-top-links" aria-label="主导航">
-          <router-link to="/">首页</router-link>
-          <router-link to="/docs">接口文档</router-link>
-          <router-link to="/downloads" class="active">工具下载</router-link>
-        </nav>
-        <router-link class="btn btn-primary btn-sm" :to="auth.me ? '/console' : '/login'">{{ auth.me ? '进入控制台' : '登录 / 开始接入' }}</router-link>
-      </div>
-    </header>
+    <SiteHeader />
 
     <main>
       <section class="dl-hero">
@@ -159,15 +149,6 @@ onMounted(async () => {
 
 <style scoped>
 .downloads-page { min-height:100vh; background:var(--paper); color:var(--ink); }
-.dl-nav { height:74px; background:rgba(247,245,238,.94); border-bottom:1px solid rgba(30,60,45,.1); backdrop-filter:blur(12px); position:sticky; top:0; z-index:30; }
-.dl-nav-inner { width:min(1180px,calc(100% - 48px)); height:100%; margin:auto; display:flex; align-items:center; gap:38px; }
-.dl-brand { display:flex; align-items:center; gap:10px; color:var(--green-950); font-size:17px; font-weight:700; letter-spacing:-.02em; flex:0 0 auto; }
-.dl-brand small { display:block; font-size:8px; letter-spacing:.15em; color:#809184; margin-top:2px; font-weight:650; }
-.dl-top-links { display:flex; gap:26px; flex:1; color:#66766b; font-size:12px; }
-.dl-top-links a { padding:7px 0; }
-.dl-top-links a:hover, .dl-top-links a.active { color:var(--green-800); }
-.dl-top-links a.active { font-weight:650; position:relative; }
-.dl-top-links a.active::after { content:""; position:absolute; left:0; right:0; bottom:0; height:2px; background:#d79567; border-radius:2px; }
 .dl-hero { position:relative; overflow:hidden; background:var(--green-950); color:#f8f3e4; }
 .dl-hero::before { content:""; position:absolute; inset:0; background:radial-gradient(circle at 82% 28%, rgba(52,112,86,.6), transparent 34%), linear-gradient(115deg,#0c3027,#103f32 58%,#0b2e25); }
 .dl-hero::after { content:""; position:absolute; width:420px; height:420px; right:-150px; top:-220px; border:1px solid rgba(255,255,255,.09); border-radius:50%; box-shadow:0 0 0 55px rgba(255,255,255,.018),0 0 0 110px rgba(255,255,255,.018); }
@@ -233,5 +214,5 @@ onMounted(async () => {
 .dl-footer { border-top:1px solid var(--line); background:#ebe8de; }
 .dl-footer-inner { width:min(1180px,calc(100% - 48px)); margin:auto; padding:24px 0; display:flex; justify-content:space-between; gap:20px; color:#8c948c; font-size:10px; }
 @media(max-width:960px){ .dl-section-head{flex-direction:column;align-items:flex-start;gap:14px}.dl-grid{grid-template-columns:1fr}.dl-desc{min-height:0}.dl-guide-inner{grid-template-columns:1fr;gap:32px}.dl-note-inner{align-items:flex-start;flex-direction:column} }
-@media(max-width:700px){ .dl-nav-inner{width:calc(100% - 30px);gap:15px}.dl-top-links{display:none}.dl-nav-inner>.btn{margin-left:auto}.dl-hero-inner,.dl-section,.dl-guide-inner,.dl-note,.dl-footer-inner{width:calc(100% - 30px)}.dl-hero-inner{padding:55px 0 52px}.dl-hero h1{font-size:50px}.dl-section{padding:50px 0 55px}.dl-section-head h2,.dl-guide h2{font-size:29px}.dl-guide{padding:48px 0}.dl-footer-inner{flex-direction:column;gap:6px} }
+@media(max-width:700px){ .dl-hero-inner,.dl-section,.dl-guide-inner,.dl-note,.dl-footer-inner{width:calc(100% - 30px)}.dl-hero-inner{padding:55px 0 52px}.dl-hero h1{font-size:50px}.dl-section{padding:50px 0 55px}.dl-section-head h2,.dl-guide h2{font-size:29px}.dl-guide{padding:48px 0}.dl-footer-inner{flex-direction:column;gap:6px} }
 </style>

@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Connection, Cpu, Guide, Monitor, Wallet } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import http from '../api/http'
 import BrandMark from '../components/BrandMark.vue'
+import SiteHeader from '../components/SiteHeader.vue'
 
 const auth = useAuthStore()
 const site = ref<any>({ name: '微码支付', tagline: '稳定、清晰、可持续的支付接入服务', contact: '', channels: [] })
-const docs = ref<any[]>([])
-const mobileOpen = ref(false)
 const heroTarget = computed(() => (auth.me ? '/console' : '/register'))
 const contactHref = computed(() => (site.value.contact ? `mailto:${site.value.contact}` : ''))
 onMounted(async () => {
   try { site.value = await http.get('/site') } catch { /* portal still renders */ }
-  try { docs.value = (await http.get('/integration-docs') as any).items } catch { /* the developer section can load later */ }
 })
 
 const features = [
@@ -27,49 +24,11 @@ const steps = [
   { no: '3', title: '上线收款与查账', text: '顾客付款后，到账、退款和通知进度都能在控制台逐笔查看。' },
 ]
 
-const topNav = [
-  { label: '产品能力', href: '#capabilities', icon: Guide, tone: 'sage' },
-  { label: '接入流程', href: '#flow', icon: Connection, tone: 'teal' },
-  { label: '费用与结算', href: '#pricing', icon: Wallet, tone: 'warm' },
-  { label: '开发者接入', href: '#developer', icon: Cpu, tone: 'deep' },
-]
-
-function closeMobile() {
-  mobileOpen.value = false
-}
 </script>
 
 <template>
-  <div class="portal" @keydown.esc="closeMobile">
-    <header class="portal-nav">
-      <div class="nav-inner">
-        <router-link to="/" class="brand"><BrandMark /><span>{{ site.name }}<small>WEIMAPAY</small></span></router-link>
-        <nav class="desktop-nav">
-          <a v-for="item in topNav" :key="item.href" :href="item.href">
-            <span class="nav-icon" :class="item.tone" aria-hidden="true"><component :is="item.icon" /></span>
-            <span>{{ item.label }}</span>
-          </a>
-        </nav>
-        <div class="nav-actions">
-          <router-link v-if="auth.me" class="btn btn-primary btn-sm" to="/console"><Monitor class="btn-icon" aria-hidden="true" />进入控制台</router-link>
-          <template v-else>
-            <router-link class="nav-login" to="/login">登录</router-link>
-            <router-link class="btn btn-primary btn-sm" to="/register">注册账号</router-link>
-          </template>
-          <button class="mobile-nav-toggle" type="button" :aria-expanded="mobileOpen" aria-controls="portal-mobile-nav" :aria-label="mobileOpen ? '关闭导航菜单' : '打开导航菜单'" @click="mobileOpen = !mobileOpen"><i></i><i></i><i></i></button>
-        </div>
-      </div>
-      <nav v-if="mobileOpen" id="portal-mobile-nav" class="mobile-panel" aria-label="移动端导航">
-        <a v-for="item in topNav" :key="item.href" :href="item.href" @click="closeMobile">
-          <span class="nav-icon" :class="item.tone" aria-hidden="true"><component :is="item.icon" /></span>
-          <span>{{ item.label }}</span>
-        </a>
-        <router-link to="/docs" @click="closeMobile">接口文档</router-link>
-        <router-link to="/downloads" @click="closeMobile">工具下载</router-link>
-        <router-link v-if="!auth.me" to="/login" @click="closeMobile">登录</router-link>
-        <router-link v-else to="/console" @click="closeMobile" class="mobile-console-link"><Monitor class="mobile-console-icon" aria-hidden="true" />进入控制台</router-link>
-      </nav>
-    </header>
+  <div class="portal">
+    <SiteHeader :site-name="site.name" />
 
     <main>
       <section class="hero">
@@ -92,7 +51,7 @@ function closeMobile() {
             <div class="hero-grid"></div>
             <div class="receipt-card">
               <div class="receipt-top"><span class="receipt-brand"><BrandMark />支付回执</span><span class="paid-dot">已支付</span></div>
-              <div class="receipt-amount"><small>本次收款</small><strong>¥ 1,299.00</strong></div>
+              <div class="receipt-amount"><small>本次收款</small><strong>¥ 888.88</strong></div>
               <div class="receipt-rows">
                 <div><span>商户订单</span><b>WM-2026-0128</b></div>
                 <div><span>支付方式</span><b>在线支付</b></div>
@@ -172,27 +131,6 @@ function closeMobile() {
         </div>
       </section>
 
-      <section class="developer-band" id="developer">
-        <div class="dev-inner">
-          <div>
-            <span class="eyebrow">开发者接入</span>
-            <h2>需要技术接入时，<br>文档和示例在这里。</h2>
-            <p>接口文档包含字段、签名示例和完整支付流程；需要监控端或 PHP 示例时，可从<router-link to="/downloads">工具下载</router-link>获取文件。</p>
-          </div>
-          <div class="dev-docs">
-            <div class="dev-docs-top"><span>接口文档</span><em>接入说明</em></div>
-            <div v-if="docs.length" class="dev-doc-list">
-              <router-link v-for="(doc, i) in docs" :key="doc.slug" :to="`/docs/${doc.slug}`" class="dev-doc">
-                <span class="dev-doc-no">0{{ i + 1 }}</span>
-                <div class="dev-doc-copy"><small>接口文档</small><h3>{{ doc.title }}</h3><p>{{ doc.summary }}</p></div>
-                <span class="dev-doc-arrow">↗</span>
-              </router-link>
-            </div>
-            <div v-else class="dev-docs-loading">正在加载接口文档…</div>
-            <div class="dev-docs-foot"><span>按示例完成接入</span><router-link to="/docs/api">打开接口文档 →</router-link></div>
-          </div>
-        </div>
-      </section>
     </main>
 
     <footer class="portal-footer">
@@ -207,24 +145,6 @@ function closeMobile() {
 
 <style scoped>
 .portal { overflow:hidden; background:var(--paper); }
-.portal-nav { position:relative; z-index:20; height:78px; border-bottom:1px solid rgba(30,60,45,.08); background:rgba(245,243,236,.88); backdrop-filter:blur(16px); }
-.nav-inner { width:min(1180px,calc(100% - 48px)); height:100%; margin:0 auto; display:flex; align-items:center; justify-content:space-between; }
-.desktop-nav { display:flex; align-items:center; gap:4px; margin-left:46px; font-size:13px; color:#48584d; }
-.desktop-nav a { position:relative; display:inline-flex; align-items:center; gap:8px; padding:6px 9px 6px 6px; border-radius:10px; transition:color .18s ease, background .18s ease; }
-.desktop-nav a:hover { color:var(--green-800); background:rgba(23,102,74,.055); }
-.nav-icon { display:grid; place-items:center; width:27px; height:27px; flex:0 0 auto; border:1px solid transparent; border-radius:8px; transition:background .18s ease, color .18s ease, transform .18s ease; }
-.nav-icon :deep(svg) { display:block; width:15px; height:15px; }
-.nav-icon.sage { background:#e7efe7; color:#2c674d; border-color:rgba(44,103,77,.07); }
-.nav-icon.teal { background:#e4efec; color:#2f6a61; border-color:rgba(47,106,97,.07); }
-.nav-icon.warm { background:#f3e7d9; color:#9b653f; border-color:rgba(155,101,63,.07); }
-.nav-icon.deep { background:#e7ebe4; color:#3e5546; border-color:rgba(62,85,70,.07); }
-.desktop-nav a:hover .nav-icon { background:var(--green-800); color:#fff; border-color:var(--green-800); transform:translateY(-1px); }
-.btn-icon { width:15px; height:15px; flex:0 0 auto; }
-.nav-actions { display:flex; align-items:center; gap:18px; }
-.nav-login { font-size:13px; font-weight:600; color:#415348; }
-.mobile-nav-toggle { display:none; width:34px; height:34px; padding:9px 7px; border:1px solid rgba(30,60,45,.14); border-radius:10px; background:rgba(255,255,255,.35); cursor:pointer; flex-direction:column; justify-content:center; gap:4px; }
-.mobile-nav-toggle i { display:block; height:1.5px; border-radius:2px; background:#274237; }
-.mobile-panel { display:none; }
 .hero { position:relative; background:var(--green-950); color:#f8f3e4; min-height:670px; overflow:hidden; }
 .hero::before { content:""; position:absolute; inset:0; background:radial-gradient(circle at 72% 38%, rgba(52,112,86,.55), transparent 37%), linear-gradient(115deg, #0c3027 0%, #103f32 55%, #0b2e25 100%); }
 .hero-inner { position:relative; width:min(1180px,calc(100% - 48px)); margin:0 auto; display:grid; grid-template-columns:1.04fr .96fr; gap:40px; padding:86px 0 94px; align-items:center; }
@@ -320,24 +240,6 @@ function closeMobile() {
 .price-rows { display:grid; gap:12px; font-size:12px; margin-bottom:25px; color:#615747; }
 .price-rows span { display:flex; justify-content:space-between; } .price-rows b { font-weight:600; color:#2c4432; }
 .price-card .btn-light { background:var(--green-900); color:#fff; }
-.developer-band { background:#e9e5d9; border-top:1px solid #dfdacd; padding:88px 0; }
-.dev-inner { width:min(1180px,calc(100% - 48px)); margin:auto; display:grid; grid-template-columns:1fr 1.1fr; gap:85px; align-items:center; }
-.dev-inner h2 { font-family:var(--serif); font-size:38px; line-height:1.35; letter-spacing:-.035em; font-weight:600; margin:13px 0 18px; }
-.dev-inner p { color:#697268; line-height:1.9; max-width:400px; }
-.dev-inner p a { color:var(--green-700); font-weight:650; text-decoration:underline; text-underline-offset:3px; }
-.dev-docs { background:#fffdf7; border:1px solid #dedacd; border-radius:8px 8px 18px 18px; box-shadow:0 24px 55px rgba(30,43,34,.12); overflow:hidden; }
-.dev-docs-top { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; background:#14382d; color:#aac1b1; font-family:"SFMono-Regular",Consolas,monospace; font-size:10px; letter-spacing:.02em; }
-.dev-docs-top em { font-style:normal; color:#deb08b; background:rgba(224,166,118,.12); padding:4px 8px; border-radius:99px; font-family:var(--sans); font-size:9px; }
-.dev-doc-list { padding:5px 12px; }
-.dev-doc { display:flex; gap:15px; align-items:flex-start; padding:19px 8px; border-bottom:1px solid #ece8dc; color:#2e4437; transition:.16s; }
-.dev-doc:last-child { border-bottom:0; }.dev-doc:hover { padding-left:13px; padding-right:3px; background:#faf6eb; }
-.dev-doc-no { font-family:Georgia,serif; font-style:italic; color:#c5b9a7; font-size:18px; margin-top:2px; flex:0 0 auto; }
-.dev-doc-copy { flex:1; min-width:0; }.dev-doc-copy small { display:block; color:#a08c75; font-family:Consolas,monospace; font-size:9px; letter-spacing:.02em; margin-bottom:4px; }
-.dev-doc-copy h3 { font-family:var(--serif); font-size:20px; line-height:1.35; font-weight:600; letter-spacing:-.02em; margin:0 0 6px; }
-.dev-doc-copy p { font-family:var(--sans); font-size:11px; line-height:1.8; color:#7a857b; margin:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.dev-doc-arrow { color:#b7835c; font-size:17px; margin-top:2px; }
-.dev-docs-loading { padding:45px 20px; text-align:center; color:#88948a; font-size:11px; }
-.dev-docs-foot { display:flex; justify-content:space-between; gap:14px; align-items:center; background:#f5f1e5; border-top:1px solid #e5dfd0; padding:12px 20px; color:#8a9388; font-size:9px; }.dev-docs-foot a { color:#346d55; font-weight:650; white-space:nowrap; }
 .portal-footer { padding:45px 0 24px; background:#ebe8de; border-top:1px solid var(--line); }
 .footer-inner { width:min(1180px,calc(100% - 48px)); margin:auto; display:flex; align-items:flex-start; justify-content:space-between; gap:40px; flex-wrap:wrap; }
 .footer-brand p { color:#7d877f; font-size:12px; max-width:300px; margin:13px 0 0; line-height:1.7; }
@@ -345,18 +247,10 @@ function closeMobile() {
 .footer-links a:hover { color:var(--green-700); }
 .footer-meta { width:100%; padding-top:30px; color:#90968f; font-size:10px; border-top:1px solid #ddd9ce; margin-top:12px; }
 @media(max-width:960px){
-  .desktop-nav{display:none}.hero-inner{grid-template-columns:1fr;padding-top:60px}.hero-art{display:none}.hero{min-height:0}.footer-inner{gap:24px}
+  .hero-inner{grid-template-columns:1fr;padding-top:60px}.hero-art{display:none}.hero{min-height:0}.footer-inner{gap:24px}
   .section{padding:75px 0}.section-head{flex-direction:column;align-items:flex-start;gap:20px}.feature-grid{grid-template-columns:1fr}.feature-card{min-height:220px}.feature-top{margin-bottom:28px}
-  .flow-wrap{grid-template-columns:1fr;gap:40px;padding:40px 30px}.pricing{grid-template-columns:1fr;gap:45px}.dev-inner{grid-template-columns:1fr;gap:35px}.channels-strip{padding:18px 0}.strip-inner{align-items:flex-start;flex-direction:column;gap:14px}
+  .flow-wrap{grid-template-columns:1fr;gap:40px;padding:40px 30px}.pricing{grid-template-columns:1fr;gap:45px}.channels-strip{padding:18px 0}.strip-inner{align-items:flex-start;flex-direction:column;gap:14px}
   .hero-trust{gap:17px;flex-wrap:wrap;flex-direction:column;margin-top:35px}.hero-trust div{display:flex;gap:10px;align-items:center}.hero-trust b{margin:0}
-  .mobile-nav-toggle{display:flex}.nav-inner{position:relative}
-  .mobile-panel{display:flex;flex-direction:column;position:absolute;z-index:30;top:100%;left:0;right:0;padding:10px 24px 22px;gap:2px;background:#f4f1e7;border-bottom:1px solid rgba(30,60,45,.12);box-shadow:0 18px 35px rgba(15,37,28,.14)}
-  .mobile-panel a{display:flex;align-items:center;gap:11px;padding:10px 2px;color:#354d40;font-size:14px;font-weight:550;border-bottom:1px solid rgba(30,60,45,.07)}
-  .mobile-panel a:last-child{border-bottom:0;color:var(--green-700);font-weight:700}
-  .mobile-panel .nav-icon{width:29px;height:29px;border-radius:9px}
-  .mobile-panel .nav-icon :deep(svg){width:16px;height:16px}
-  .mobile-console-link{font-weight:700}
-  .mobile-console-icon{width:16px;height:16px;flex:0 0 auto}
 }
-@media(max-width:560px){.nav-inner,.hero-inner,.section,.dev-inner,.footer-inner,.strip-inner{width:calc(100% - 30px)}.nav-login{display:none}.hero-inner{padding:47px 0 56px}.hero h1{font-size:42px}.flow-wrap{padding:32px 22px}.price-card{transform:none}.dev-docs-foot{flex-direction:column;align-items:flex-start}.section h2{font-size:33px}.footer-links{flex-wrap:wrap}}
+@media(max-width:560px){.hero-inner,.section,.footer-inner,.strip-inner{width:calc(100% - 30px)}.hero-inner{padding:47px 0 56px}.hero h1{font-size:42px}.flow-wrap{padding:32px 22px}.price-card{transform:none}.section h2{font-size:33px}.footer-links{flex-wrap:wrap}}
 </style>
