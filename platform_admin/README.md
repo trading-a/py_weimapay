@@ -48,23 +48,21 @@ cd ..\..
 初始化平台员工库、菜单和平台管理员账号：
 
 ```powershell
-.\init_platform_admin.bat
+.\bin\platform-admin.cmd init
 ```
 
-> 本次清理删除了 `pa_dept`、`pa_role_dept`、`pa_demo_*`、`pa_dict_*`、`pa_sys_config` 等表和 `pa_role.data_scope`、`pa_user.dept_id` 字段，平台员工库使用新的精简初始迁移。旧的 `data/platform_admin.db` 不要复用；本地已重建，其他环境请在确认没有需保留的平台员工数据后删除旧库并重新运行 `init_platform_admin.bat`。
+Linux 使用 `./bin/platform-admin.sh init`。本次清理删除了 `pa_dept`、`pa_role_dept`、`pa_demo_*`、`pa_dict_*`、`pa_sys_config` 等表和 `pa_role.data_scope`、`pa_user.dept_id` 字段，平台员工库使用新的精简初始迁移。旧的 `data/platform_admin.db` 不要复用；本地已重建，其他环境请在确认没有需保留的平台员工数据后删除旧库并重新运行 `bin/platform-admin.cmd init`（Linux 用 `bin/platform-admin.sh`）。
 
 默认开发账号：`admin@weimapay.local` / `Admin@123456`。生产必须通过 `PLATFORM_ADMIN_PASSWORD` 设置高强度密码，并修改 `ADMIN_JWT_SECRET`、`ADMIN_APP_SECRET`。
 
-构建一次平台前端，之后由 `8100` 同时提供页面和 API（缺少 `dist/index.html` 时启动脚本会先执行构建）：
+构建一次平台前端，之后由 `8100` 同时提供页面和 API：
 
 ```powershell
-cd .\platform_admin\frontend
-npm run build
-cd ..\..
-.\start_platform_admin.bat # 页面和 API：http://127.0.0.1:8100
+.\bin\platform-admin.cmd build
+.\bin\platform-admin.cmd start   # 页面和 API：http://127.0.0.1:8100
 ```
 
-平台后台直接访问 <http://127.0.0.1:8100>，接口文档在 `http://127.0.0.1:8100/docs`（开发环境）。需要前端热更新时才另开 `.\start_platform_admin_frontend.bat`（5174）；普通开发和部署不需要它。生产也可由 Nginx 托管构建产物并反向代理 `/api` 到 8100，但不再需要额外前端端口。
+Linux 使用 `./bin/platform-admin.sh build` 和 `./bin/platform-admin.sh start`。`start` 不会隐式构建前端，缺少 `dist/index.html` 时会提示先执行 `build`。平台后台直接访问 <http://127.0.0.1:8100>，接口文档在 `http://127.0.0.1:8100/docs`（开发环境）。需要前端热更新时可在 `platform_admin/frontend` 手动运行 `npm run dev`（5174）；普通开发和部署不需要它。生产也可由 Nginx 托管构建产物并反向代理 `/api` 到 8100，但不再需要额外前端端口。所有启停、日志和状态命令见根 [README](../README.md) 的“运维脚本”一节。
 
 ## 平台管理员入口
 

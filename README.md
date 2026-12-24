@@ -65,12 +65,14 @@ backend/
     gateway/     网关拥有的表，版本表 gw_alembic_version
   tests/         SQLite/MySQL 可复用的集成测试
 frontend/        Vue 3 + TypeScript + Element Plus
+bin/             Windows / Linux 进程运维入口（每个进程一个 .cmd 和一个 .sh）
 platform_admin/
   backend/       基于 py-admin-framework 的独立平台后台（员工账号库、RBAC、JWT、支付运营 API）
   frontend/      独立平台员工前端（默认由 8100 托管，开发可 5174）
 ocr_service/     可选的二维码 OCR 辅助服务与旧平台模型
 docs/            接口与架构说明
 scripts/         数据库检查脚本
+tests/           独立运维脚本测试
 ```
 
 数据归属：
@@ -90,13 +92,14 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r .\platform_admin\backend\requirements.txt
 cd .\frontend
 npm install
-npm run build
 cd ..\platform_admin\frontend
 npm install
-npm run build
-cd ..
-cd ..
+cd ..\..
+.\bin\management.cmd build
+.\bin\platform-admin.cmd build
 ```
+
+Linux 下使用 `.venv/bin/python` 安装依赖，并使用对应的 `./bin/management.sh build`、`./bin/platform-admin.sh build`。前端的 Vite 开发热更新仍可用 `npm run dev`，不属于生产进程。
 
 配置数据库。复制 `backend\.env.example` 为 `backend\.env`，填写一种 `WM_DATABASE_URL`：
 
@@ -111,12 +114,11 @@ WM_DATABASE_URL=mysql+pymysql://user:password@127.0.0.1:3306/py_weimapay_dev?cha
 WM_DATABASE_URL=postgresql+psycopg://user:password@127.0.0.1:5432/py_weimapay_dev
 ```
 
-执行两个独立迁移，然后只在开发环境生成演示数据：
+初始化数据库，然后只在开发环境生成演示数据：
 
 ```powershell
+.\bin\migrate.cmd
 cd .\backend
-..\.venv\Scripts\python.exe -m alembic -c alembic-control.ini upgrade head
-..\.venv\Scripts\python.exe -m alembic -c alembic-gateway.ini upgrade head
 ..\.venv\Scripts\python.exe -m app.cli seed-dev
 ```
 
@@ -130,28 +132,67 @@ cd .\backend
 
 示例商户旧接口：`mid=10001`、通信密钥 `demoLegacyKey2026ChangeMe`。这些值只存在于开发种子中；生产环境禁止运行 `seed-dev`。
 
-启动网关、后台任务和商户端（四个终端；商户前端开发服务和已构建前端二选一）：
+## 运维脚本（Windows / Linux）
+
+`bin` 为每个进程提供 Windows `.cmd` 和 Linux `.sh` 两个薄入口，共用同一个 `_servicectl.py`。每个脚本开头的注释说明本进程的作用和用法，也可以在命令后加 `--help` 查看共享控制器的完整参数。同一套命令同时用于开发和生产的启停，运行环境仍由 `WM_ENV` 和服务配置决定，不再按环境维护两套脚本。
+
+| 进程 | Windows | Linux | 地址 / 健康检查 |
+|---|---|---|---|
+| 网关 | `bin\gateway.cmd` | `bin/gateway.sh` | `8001` / `/readyz` |
+| 商户后台 | `bin\management.cmd` | `bin/management.sh` | `8000` / `/readyz` |
+| 平台后台 | `bin\platform-admin.cmd` | `bin/platform-admin.sh` | `8100` / `/ready` |
+| 后台任务 | `bin\worker.cmd` | `bin/worker.sh` | 无端口，检查进程存活 |
+| OCR | `bin\ocr.cmd` | `bin/ocr.sh` | `8890` / `/health` |
+
+每个进程脚本都支持 `start`、`stop`、`restart`、`status`、`logs [-n N] [-f]`。`platform-admin` 还支持 `build`、`init`，`management` 支持 `build`；数据库迁移使用 `bin\migrate.cmd` / `bin/migrate.sh`。
+
+一键操作全部服务使用 `.\bin\all.cmd` 或 `./bin/all.sh`，支持 `start`、`stop`、`restart`、`status`、`logs`。例如 `.\bin\all.cmd start` 会依次启动全部进程，`.\bin\all.cmd stop` 按相反顺序停止；`.\bin\all.cmd logs -n 50` 查看各服务最近日志，`logs -f` 持续跟随。`status --json` 输出全部状态，全部健康时退出码为 0。
 
 ```powershell
-.\start_gateway.bat       # http://127.0.0.1:8001
-.\start_worker.bat        # 网关后台任务；不启动会延迟通知/到期处理
-.\start_management.bat    # http://127.0.0.1:8000
-.\start_frontend.bat      # http://127.0.0.1:5173，代理 /api 到管理服务
+# Windows
+.\bin\gateway.cmd start
+.\bin\management.cmd start
+.\bin\worker.cmd start
+.\bin\platform-admin.cmd start
+.\bin\ocr.cmd start          # 可选
+.\bin\gateway.cmd status --json
+.\bin\all.cmd status
+.\bin\all.cmd start
+.\bin\all.cmd logs -n 50
+.\bin\gateway.cmd logs -n 100
+.\bin\gateway.cmd stop
 ```
 
-需要自动识别二维码时再启动 `.\start_ocr.bat`。从旧版本升级后，需要执行 `.\migrate_db.bat` 应用最新控制面迁移。
+```bash
+# Linux
+./bin/gateway.sh start
+./bin/management.sh start
+./bin/worker.sh start
+./bin/platform-admin.sh start
+./bin/ocr.sh start            # 可选
+./bin/gateway.sh status --json
+./bin/all.sh status
+./bin/all.sh start
+./bin/all.sh logs -n 50
+./bin/gateway.sh logs -n 100
+./bin/gateway.sh stop
+```
 
-商户前端已构建时会由商户管理服务在 `8000` 同端口直接托管页面和 API，访问 <http://127.0.0.1:8000>；5173 仅是开发热更新服务，正常运行时不需要。只部署网关时不需要启动商户端进程。收银台由网关自己的 `/c/...` 页面提供，不依赖管理进程。
+`start` 后台启动并等待健康检查通过，重复启动不会产生第二个进程；`stop` 先优雅停止，超时后只终止校验过身份的进程树；`status` 返回 `0`（运行且健康）、`1`（未运行）、`2`（进程存在但不健康）。状态和日志默认在仓库根目录的 `runtime\run` / `runtime\logs`，可用 `WM_RUNTIME_DIR` 改到部署目录；运行日志默认保留最近 20 个启动日志文件。项目 Python 不在默认 `.venv` 时，可用 `WM_PYTHON` 指定解释器完整路径。
 
-平台运营后台使用独立员工账号库。构建一次平台前端后，由 `8100` 同时提供页面和 API，只需启动一个端口：
+`start` 默认只启动服务，不再自动执行 npm 构建；前端缺失时先执行对应 `build`。可以通过 `--env-file <文件>` 为一次启动注入 dotenv 配置，已有系统环境变量优先，值不会写入状态文件或日志。
+
+平台运营后台使用独立员工账号库；首次使用先复制业务配置、初始化平台库，再启动：
 
 ```powershell
-Copy-Item .\backend\.env .\platform_admin\backend\.env   # 共用业务库、网关服务凭据和 OCR 配置
-.\init_platform_admin.bat                                # 建 pa_* 表、支付运营菜单和平台管理员账号
-.\start_platform_admin.bat                               # 页面和 API：http://127.0.0.1:8100
+Copy-Item .\backend\.env .\platform_admin\backend\.env
+.\bin\platform-admin.cmd init
+.\bin\platform-admin.cmd start
 ```
 
-平台后台直接访问 <http://127.0.0.1:8100>，默认开发账号 `admin@weimapay.local` / `Admin@123456`。缺少前端构建时启动脚本会先执行构建；需要前端热更新时才另开 `.\start_platform_admin_frontend.bat`（5174），普通运行不需要。平台后台详情见 [platform_admin/README.md](platform_admin/README.md)。
+Linux 对应执行 `cp backend/.env platform_admin/backend/.env`、`./bin/platform-admin.sh init` 和 `./bin/platform-admin.sh start`。`management` 与 `platform-admin` 分别在 `8000`、`8100` 同端口托管已构建的商户前端和平台前端；平台后台直接访问 <http://127.0.0.1:8100>，默认开发账号 `admin@weimapay.local` / `Admin@123456`，详情见 [platform_admin/README.md](platform_admin/README.md)。
+
+只部署网关时不需要启动商户端进程。收银台由网关自己的 `/c/...` 页面提供，不依赖管理进程；Vite 的 5173/5174 仅是开发热更新工具，普通运行不需要。
 
 健康检查：网关、商户管理有 `/healthz`、`/readyz`，平台后台有 `/health`、`/ready`。开发环境还提供 `/docs`（网关）、`/api/docs`（商户后端）、`/docs`（平台后端）方便查看路由。
 
@@ -180,7 +221,7 @@ Copy-Item .\backend\.env .\platform_admin\backend\.env   # 共用业务库、网
 ```powershell
 # 仅首次需要；OCR 依赖包含 PyTorch，体积较大
 .\.venv\Scripts\python.exe -m pip install -r .\ocr_service\requirements.txt
-.\start_ocr.bat          # http://127.0.0.1:8890
+.\bin\ocr.cmd start      # http://127.0.0.1:8890
 ```
 
 管理端通过 `WM_OCR_SERVICE_URL` 访问它；设置 `OCR_SERVICE_TOKEN` 时，两边要配置相同的 `WM_OCR_SERVICE_TOKEN`。详细说明见 [OCR 服务](ocr_service/README.md)。
@@ -263,8 +304,9 @@ $env:WM_TEST_DATABASE_URL = 'mysql+pymysql://user:password@127.0.0.1:3306/py_wei
 
 本次工作区实测结果：
 
-- 商户后端：SQLite `27 passed, 2 skipped`（并发用例由服务型数据库验证）；本机 MySQL 5.7.36 `29 passed`。覆盖 appPush 成功确认、验签失败/过期/无订单留痕、签名错误数据包保存，以及异步通知每次 HTTP 请求/响应包。
+- 商户后端：SQLite `28 passed, 2 skipped`（并发用例由服务型数据库验证）；本机 MySQL 5.7.36 `30 passed`。覆盖 appPush 成功确认、验签失败/过期/无订单留痕、签名错误数据包保存、异步通知每次 HTTP 请求/响应包，以及商户前端单端口托管下的深链、静态资源、API 前缀和路径边界。
 - 独立平台后台：`cd platform_admin\backend; ..\..\.venv\Scripts\python.exe -m pytest -q tests` → `5 passed`，使用独立 SQLite 测试库验证平台库和业务库连接、AppPush 监控/协议管理员隔离、通知数据包详情，以及 8100 单端口的静态资源、SPA 回退和 API 路由隔离。
+- 运维脚本：`.\.venv\Scripts\python.exe -m pytest -q tests` → `6 passed`，覆盖启动/重复启动/重启/停止、日志、启动失败清理、端口冲突、残留 PID、操作锁和环境文件优先级。
 - 商户前端 `vue-tsc`、Vite 构建和平台后台前端 `vue-tsc`、Vite 7 构建均通过。
 - Playwright 浏览器：普通商户账号的商户侧栏没有“平台管理”；平台管理员入口账号登录商户门户后多出“平台管理”入口，点击后经 `/sso` 自动进入独立平台后台（8100），平台后台 12 个运营/协议页面及 AppPush 监控、异步通知数据包详情均能加载，无 JavaScript/API 错误。商户侧已不存在商户审核、支付渠道、业务审计、跨商户筛选或平台管理页面。旧的平台管理员浏览器记录属于拆分前历史，新架构过程见 [平台运营后台说明](platform_admin/README.md)。
 

@@ -52,14 +52,14 @@
 控制面新增 `ctl_qrcodes` 表，迁移文件为 `migrations/control/versions/2de2338002d9_add_qrcode_library.py`。部署或本地升级执行：
 
 ```powershell
-.\migrate_db.bat
+.\bin\migrate.cmd
 ```
 
 OCR 服务配置：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r .\ocr_service\requirements.txt
-.\start_ocr.bat
+.\bin\ocr.cmd start
 ```
 
 可选环境变量：`OCR_SERVICE_TOKEN`（OCR 服务端）与 `WM_OCR_SERVICE_TOKEN`（管理端）保持一致；管理端 `WM_OCR_SERVICE_URL` 默认 `http://127.0.0.1:8890`。OCR 故障不影响支付网关。

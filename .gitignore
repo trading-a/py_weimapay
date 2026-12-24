@@ -17,6 +17,7 @@ frontend/.vite/
 ocr_service/models/cnocr/
 ocr_service/models/cnstd/
 .tmp/
+runtime/
 platform_admin/frontend/dist/
 platform_admin/frontend/.vite/
 platform_admin/backend/config.local.yaml
