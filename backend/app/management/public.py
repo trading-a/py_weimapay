@@ -23,9 +23,11 @@ from app.services.auth import (
     SESSION_COOKIE,
     AuthContext,
     authenticate_user,
+    change_password as change_user_password,
     create_session,
     normalize_email,
     register_user,
+    update_user_profile,
 )
 from app.services.control import create_merchant, serialize_me
 
@@ -161,6 +163,41 @@ def me(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
     data = serialize_me(db, ctx)
     db.commit()
     return data
+
+
+@router.patch("/auth/profile")
+def update_profile(
+    payload: dict,
+    request: Request,
+    ctx: AuthContext = Depends(csrf_auth),
+    db: Session = Depends(get_db),
+):
+    update_user_profile(
+        db, ctx.user, payload, merchant_id=ctx.merchant_id, request=request
+    )
+    data = serialize_me(db, ctx)
+    db.commit()
+    return data
+
+
+@router.post("/auth/change-password")
+def change_password(
+    payload: dict,
+    request: Request,
+    ctx: AuthContext = Depends(csrf_auth),
+    db: Session = Depends(get_db),
+):
+    revoked = change_user_password(
+        db,
+        ctx.user,
+        ctx.session,
+        str(payload.get("current_password") or ""),
+        str(payload.get("new_password") or ""),
+        merchant_id=ctx.merchant_id,
+        request=request,
+    )
+    db.commit()
+    return {"ok": True, "revoked_sessions": revoked}
 
 
 @router.post("/auth/logout")

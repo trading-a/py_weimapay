@@ -45,6 +45,9 @@ const navGroups = computed(() => {
       { to: '/console/settings', label: '商户设置', icon: Setting, need: 'merchant:settings:manage' },
     ] })
   }
+  run.push({ label: '个人账号', items: [
+    { to: '/console/account', label: '账号设置', icon: User },
+  ] })
   return run.map((group) => ({
     ...group,
     items: group.items.filter((item) => !item.need || auth.can(item.need)),
@@ -144,6 +147,7 @@ onMounted(async () => {
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="/">返回门户网站</el-dropdown-item>
+              <el-dropdown-item command="/console/account">账号设置</el-dropdown-item>
               <el-dropdown-item divided command="logout"><SwitchButton style="width:13px;margin-right:6px" />退出登录</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -161,7 +165,7 @@ onMounted(async () => {
           <span class="top-date">{{ new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }) }}</span>
           <el-dropdown trigger="click" @command="(cmd: string) => cmd === 'logout' ? logout() : router.push(cmd)">
             <button class="top-avatar">{{ initial }}</button>
-            <template #dropdown><el-dropdown-menu><el-dropdown-item command="/">返回门户</el-dropdown-item><el-dropdown-item divided command="logout">退出登录</el-dropdown-item></el-dropdown-menu></template>
+            <template #dropdown><el-dropdown-menu><el-dropdown-item command="/">返回门户</el-dropdown-item><el-dropdown-item command="/console/account">账号设置</el-dropdown-item><el-dropdown-item divided command="logout">退出登录</el-dropdown-item></el-dropdown-menu></template>
           </el-dropdown>
         </div>
       </header>

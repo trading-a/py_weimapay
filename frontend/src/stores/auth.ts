@@ -22,6 +22,8 @@ export interface Me {
     id: number
     email: string
     display_name: string
+    created_at?: string
+    last_login_at?: string | null
   }
   active_scope: { type: 'platform' | 'merchant' | 'patron'; merchant_id: number | null; merchant: Merchant | null }
   memberships: Merchant[]

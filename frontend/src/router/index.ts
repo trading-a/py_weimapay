@@ -65,6 +65,12 @@ const router = createRouter({
           meta: { title: '成员管理', merchant: 'merchant:members:read' },
         },
         {
+          path: 'account',
+          name: 'account',
+          component: () => import('../views/console/Account.vue'),
+          meta: { title: '账号设置' },
+        },
+        {
           path: 'settings',
           name: 'settings',
           component: () => import('../views/console/Settings.vue'),

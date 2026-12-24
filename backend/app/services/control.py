@@ -108,6 +108,8 @@ def serialize_me(db: Session, ctx) -> dict:  # noqa: ANN001
             "id": ctx.user.id,
             "email": ctx.user.email,
             "display_name": ctx.user.display_name,
+            "created_at": iso_utc(ctx.user.created_at),
+            "last_login_at": iso_utc(ctx.user.last_login_at),
             "platform_role": None,
             "platform_role_label": "",
         },
