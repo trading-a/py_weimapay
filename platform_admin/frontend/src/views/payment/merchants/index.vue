@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <div><h2>商户审核</h2><p>平台管理员只管理商户状态，不进入商户工作空间。</p></div>
+      <div><h2>商户审核</h2><p>平台管理员只管理商户状态，不进入商户工作空间；通过后可按商户查看经营数据。</p></div>
     </div>
     <el-alert type="info" :closable="false" show-icon title="审核通过后商户可启用收款；暂停仅阻止新建支付，已有订单仍可确认和退款。" style="margin-bottom: 14px" />
     <div class="search-panel">
@@ -29,6 +29,9 @@
         <el-table-column prop="apps_count" label="应用数" width="80" align="center" />
         <el-table-column label="申请 / 审核" width="180"><template #default="{ row }">{{ dateTime(row.created_at) }}<div class="sub">审核 {{ dateTime(row.approved_at) }}</div></template></el-table-column>
         <el-table-column label="说明" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.review_reason || row.remark || '—' }}</template></el-table-column>
+        <el-table-column label="经营数据" width="100" fixed="right">
+          <template #default="{ row }"><router-link :to="{ path: '/payment/statistics', query: { merchant_id: String(row.id) } }" style="color: #287052">查看</router-link></template>
+        </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <el-button v-if="row.status !== 'active'" type="primary" link @click="openReview(row, 'approve')">{{ row.status === 'pending' ? '审核通过' : '重新启用' }}</el-button>
@@ -40,7 +43,7 @@
     </div>
 
     <el-dialog v-model="dialog.visible" :title="dialog.mode === 'approve' ? '通过商户审核' : '暂停商户'" width="460px">
-      <el-alert v-if="dialog.mode === 'approve'" type="info" :closable="false" title="启用后，该商户名下已发布的应用可以创建支付单。" />
+      <el-alert v-if="dialog.mode === 'approve'" type="info" :closable="false" title="启用后，该商户名下已发布的应用可以创建支付单。若商户尚无任何应用，将自动创建普通应用“默认收款应用”。" />
       <el-alert v-else type="warning" :closable="false" title="暂停后商户不能新建收款，进行中的支付单仍按渠道结果确认。" />
       <el-form label-position="top" style="margin-top: 15px">
         <el-form-item :label="dialog.mode === 'approve' ? '审核备注' : '暂停原因 *'">
@@ -89,8 +92,10 @@ async function submitReview() {
   dialog.saving = true
   try {
     const action = dialog.mode === 'approve' ? 'approve' : 'suspend'
-    await http.post(`/payment-admin/merchants/${dialog.target.id}/${action}`, { reason: dialog.reason })
-    ElMessage.success(dialog.mode === 'approve' ? '商户已启用' : '商户已暂停')
+    const result = await http.post<any>(`/payment-admin/merchants/${dialog.target.id}/${action}`, { reason: dialog.reason })
+    ElMessage.success(dialog.mode === 'approve'
+      ? (result?.default_app_created ? '商户已启用，并已创建默认收款应用' : '商户已启用')
+      : '商户已暂停')
     dialog.visible = false
     await load()
   } catch (e) { ElMessage.error((e as Error).message) } finally { dialog.saving = false }
@@ -101,4 +106,3 @@ onMounted(load)
 <style scoped>
 .sub { font-size: 11px; color: #939c96; margin-top: 3px; }
 </style>
-

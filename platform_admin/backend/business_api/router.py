@@ -10,7 +10,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from admin_framework.core.deps import AuthContext, require_perm
+from admin_framework.core.deps import AuthContext, require_any_perm, require_perm
 from admin_framework.core.exceptions import BusinessError, NotFoundError
 from admin_framework.core.response import page_data, success
 from admin_framework.utils.operation_log import operation_log
@@ -34,7 +34,13 @@ from app.models import (
     Refund,
     User,
 )
-from app.services.control import republish_all, republish_merchant, serialize_merchant
+from app.services.app_scope import resolve_app_filter, resolve_app_scope
+from app.services.control import (
+    ensure_first_app,
+    republish_all,
+    republish_merchant,
+    serialize_merchant,
+)
 from app.services.internal_client import gateway_request
 from app.services.notifications import redact_notification_url
 from app.services.permissions import MERCHANT_ROLE_LABELS
@@ -71,6 +77,7 @@ def _audit(
     action: str,
     *,
     merchant_id: int | None = None,
+    app_id: int | None = None,
     target_type: str = "",
     target_id: str = "",
     detail: str = "",
@@ -81,6 +88,7 @@ def _audit(
             actor_user_id=auth.user.id,
             actor_type="platform_admin",
             merchant_id=merchant_id,
+            app_id=app_id,
             action=action,
             target_type=target_type,
             target_id=str(target_id)[:80],
@@ -144,6 +152,7 @@ def _enrich_payment(db: Session, payment: Payment) -> dict:
     app = db.get(MerchantApp, payment.app_id)
     data["merchant_name"] = merchant.name if merchant else "未知商户"
     data["app_name"] = app.name if app else payment.app_public_id
+    data["app_public_id"] = payment.app_public_id
     return data
 
 
@@ -154,7 +163,10 @@ def _enrich_refund(db: Session, refund: Refund, payment: Payment | None = None) 
     data["order_no"] = payment.order_no if payment else None
     data["merchant_order_no"] = payment.merchant_order_no if payment else None
     merchant = db.get(Merchant, refund.merchant_id)
+    app = db.get(MerchantApp, refund.app_id)
     data["merchant_name"] = merchant.name if merchant else "未知商户"
+    data["app_public_id"] = app.public_id if app else None
+    data["app_name"] = app.name if app else "未知应用"
     return data
 
 
@@ -172,6 +184,7 @@ def _job_view(
         "merchant_id": job.merchant_id,
         "merchant_name": merchant.name if merchant else "未知商户",
         "app_id": job.app_id,
+        "app_public_id": app.public_id if app else None,
         "app_name": app.name if app else "未知应用",
         "payment_id": job.payment_id,
         "refund_id": job.refund_id,
@@ -244,7 +257,8 @@ def _app_push_view(log: AppPushLog, db: Session) -> dict:
         "merchant_id": log.merchant_id,
         "merchant_name": merchant.name if merchant else "未知商户",
         "app_id": log.app_id,
-        "app_name": app.name if app else "未知应用",
+        "app_public_id": app.public_id if app else None,
+        "app_name": app.name if app else ("未识别应用" if log.app_id is None else "未知应用"),
         "payment_id": log.payment_id,
         "payment_public_id": payment.public_id if payment else None,
         "order_no": payment.order_no if payment else None,
@@ -311,12 +325,22 @@ def statistics(
     days: int = Query(30, ge=1, le=90),
     channel: str | None = None,
     merchant_id: int | None = None,
+    app_public_id: str | None = None,
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:statistics:view")),
 ):
     if merchant_id is not None and db.get(Merchant, merchant_id) is None:
         raise NotFoundError("商户不存在")
-    return success(build_statistics(db, merchant_id, days=days, channel=channel or None))
+    app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
+    return success(
+        build_statistics(
+            db,
+            merchant_id,
+            days=days,
+            channel=channel or None,
+            app_id=app.id if app else None,
+        )
+    )
 
 
 @router.get("/merchants", summary="商户列表")
@@ -366,7 +390,9 @@ def approve_merchant(
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:merchant:review")),
 ):
-    merchant = db.get(Merchant, merchant_id)
+    merchant = db.scalar(
+        select(Merchant).where(Merchant.id == merchant_id).with_for_update()
+    )
     if merchant is None:
         raise NotFoundError("商户不存在")
     if merchant.status != "active":
@@ -378,8 +404,24 @@ def approve_merchant(
             db, auth, "merchant.approve", merchant_id=merchant.id,
             target_type="merchant", target_id=merchant.public_id, detail=merchant.review_reason, request=request,
         )
-        db.commit()
-    return success(serialize_merchant(merchant), "商户已启用")
+    default_app, created = ensure_first_app(db, merchant.id)
+    if created and default_app is not None:
+        _audit(
+            db,
+            auth,
+            "app.create",
+            merchant_id=merchant.id,
+            app_id=default_app.id,
+            target_type="app",
+            target_id=default_app.public_id,
+            detail="商户审批通过，自动创建默认收款应用",
+            request=request,
+        )
+    db.commit()
+    result = serialize_merchant(merchant)
+    result["default_app_created"] = created
+    message = "商户已启用，并已创建默认收款应用" if created else "商户已启用"
+    return success(result, message)
 
 
 @router.post("/merchants/{merchant_id}/suspend", summary="暂停商户")
@@ -542,6 +584,7 @@ def edit_channel(
 @router.get("/apps", summary="跨商户应用概览（只读）")
 def apps(
     merchant_id: int | None = None,
+    q: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_business_db),
@@ -550,6 +593,15 @@ def apps(
     stmt = select(MerchantApp).order_by(MerchantApp.id.desc())
     if merchant_id:
         stmt = stmt.where(MerchantApp.merchant_id == merchant_id)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                MerchantApp.name.like(term),
+                MerchantApp.public_id.like(term),
+                MerchantApp.legacy_mid.like(term),
+            )
+        )
     total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
     rows = list(db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)))
     names = _merchant_names(db)
@@ -580,6 +632,39 @@ def apps(
     return _page(items, total, page, page_size)
 
 
+@router.get("/app-options", summary="筛选使用的轻量应用选项")
+def app_options(
+    merchant_id: int | None = None,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(
+        require_any_perm(
+            "payment:dashboard:view",
+            "payment:statistics:view",
+            "payment:payment:list",
+            "payment:refund:list",
+            "payment:notification:list",
+            "payment:app_push:list",
+            "payment:qrcode:list",
+            "payment:audit:list",
+        )
+    ),
+):
+    stmt = select(MerchantApp).order_by(MerchantApp.id.desc())
+    if merchant_id is not None:
+        stmt = stmt.where(MerchantApp.merchant_id == merchant_id)
+    return success(
+        [
+            {
+                "public_id": row.public_id,
+                "name": row.name,
+                "status": row.status,
+                "merchant_id": row.merchant_id,
+            }
+            for row in db.scalars(stmt)
+        ]
+    )
+
+
 @router.get("/payments", summary="全平台支付订单")
 def payments(
     status: str | None = None,
@@ -588,18 +673,22 @@ def payments(
     date_from: str | None = None,
     date_to: str | None = None,
     merchant_id: int | None = None,
+    app_public_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:payment:list")),
 ):
     stmt = select(Payment)
+    app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
     if status:
         stmt = stmt.where(Payment.status == status)
     if channel:
         stmt = stmt.where(Payment.channel == channel)
     if merchant_id:
         stmt = stmt.where(Payment.merchant_id == merchant_id)
+    if app is not None:
+        stmt = stmt.where(Payment.app_id == app.id)
     if q and q.strip():
         term = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -675,6 +764,7 @@ def refund_payment(
     )
     _audit(
         db, auth, "payment.refund", merchant_id=payment.merchant_id,
+        app_id=payment.app_id,
         target_type="payment", target_id=payment.public_id, detail=f"amount={amount}", request=request,
     )
     db.commit()
@@ -687,16 +777,20 @@ def refund_payment(
 def refunds(
     status: str | None = None,
     merchant_id: int | None = None,
+    app_public_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:refund:list")),
 ):
     stmt = select(Refund)
+    app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
     if status:
         stmt = stmt.where(Refund.status == status)
     if merchant_id:
         stmt = stmt.where(Refund.merchant_id == merchant_id)
+    if app is not None:
+        stmt = stmt.where(Refund.app_id == app.id)
     total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
     rows = list(
         db.scalars(stmt.order_by(Refund.id.desc()).offset((page - 1) * page_size).limit(page_size))
@@ -709,6 +803,7 @@ def notifications(
     status: str | None = None,
     merchant_id: int | None = None,
     app_id: int | None = None,
+    app_public_id: str | None = None,
     event_type: str | None = None,
     mode: str | None = None,
     keyword: str | None = None,
@@ -718,12 +813,15 @@ def notifications(
     auth: AuthContext = Depends(require_perm("payment:notification:list")),
 ):
     stmt = select(NotificationJob)
+    app = resolve_app_filter(
+        db, app_public_id, app_id, merchant_id=merchant_id
+    )
     if status:
         stmt = stmt.where(NotificationJob.status == status)
     if merchant_id:
         stmt = stmt.where(NotificationJob.merchant_id == merchant_id)
-    if app_id:
-        stmt = stmt.where(NotificationJob.app_id == app_id)
+    if app is not None:
+        stmt = stmt.where(NotificationJob.app_id == app.id)
     if event_type:
         stmt = stmt.where(NotificationJob.event_type == event_type.strip())
     if mode:
@@ -759,12 +857,19 @@ def notifications(
 @router.get("/notifications/summary", summary="异步通知状态汇总")
 def notification_summary(
     merchant_id: int | None = None,
+    app_id: int | None = None,
+    app_public_id: str | None = None,
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:notification:list")),
 ):
     stmt = select(NotificationJob.status, func.count())
+    app = resolve_app_filter(
+        db, app_public_id, app_id, merchant_id=merchant_id
+    )
     if merchant_id:
         stmt = stmt.where(NotificationJob.merchant_id == merchant_id)
+    if app is not None:
+        stmt = stmt.where(NotificationJob.app_id == app.id)
     stmt = stmt.group_by(NotificationJob.status)
     counts = {
         str(status): int(count) for status, count in db.execute(stmt).all()
@@ -843,6 +948,7 @@ def resend(
     gateway_request("POST", f"/internal/v1/notifications/{job.id}/resend")
     _audit(
         db, auth, "notification.resend", merchant_id=job.merchant_id,
+        app_id=job.app_id,
         target_type="notification", target_id=str(job.id), request=request,
     )
     db.commit()
@@ -854,6 +960,7 @@ def app_push_events(
     outcome: str | None = None,
     merchant_id: int | None = None,
     app_id: int | None = None,
+    app_public_id: str | None = None,
     keyword: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -861,12 +968,15 @@ def app_push_events(
     auth: AuthContext = Depends(require_perm("payment:app_push:list")),
 ):
     stmt = select(AppPushLog)
+    app = resolve_app_filter(
+        db, app_public_id, app_id, merchant_id=merchant_id
+    )
     if outcome:
         stmt = stmt.where(AppPushLog.outcome == outcome.strip())
     if merchant_id:
         stmt = stmt.where(AppPushLog.merchant_id == merchant_id)
-    if app_id:
-        stmt = stmt.where(AppPushLog.app_id == app_id)
+    if app is not None:
+        stmt = stmt.where(AppPushLog.app_id == app.id)
     if keyword and keyword.strip():
         like = f"%{keyword.strip()}%"
         payment_ids = select(Payment.id).where(
@@ -895,15 +1005,27 @@ def app_push_events(
 @router.get("/app-push/summary", summary="appPush 接收结果汇总")
 def app_push_summary(
     merchant_id: int | None = None,
+    app_id: int | None = None,
+    app_public_id: str | None = None,
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:app_push:list")),
 ):
     stmt = select(AppPushLog.outcome, func.count())
+    app = resolve_app_filter(
+        db, app_public_id, app_id, merchant_id=merchant_id
+    )
     if merchant_id:
         stmt = stmt.where(AppPushLog.merchant_id == merchant_id)
+    if app is not None:
+        stmt = stmt.where(AppPushLog.app_id == app.id)
     stmt = stmt.group_by(AppPushLog.outcome)
     counts = {str(outcome): int(count) for outcome, count in db.execute(stmt).all()}
-    last_at = db.scalar(select(func.max(AppPushLog.created_at)))
+    last_stmt = select(func.max(AppPushLog.created_at))
+    if merchant_id:
+        last_stmt = last_stmt.where(AppPushLog.merchant_id == merchant_id)
+    if app is not None:
+        last_stmt = last_stmt.where(AppPushLog.app_id == app.id)
+    last_at = db.scalar(last_stmt)
     return success(
         {
             "total": sum(counts.values()),
@@ -1010,28 +1132,52 @@ def _qr_names(db: Session) -> dict[int, str]:
     return {row.id: row.name for row in db.scalars(select(Merchant))}
 
 
+def _qr_apps(db: Session, rows: list[QrCode]) -> dict[int, MerchantApp]:
+    ids = {row.app_id for row in rows if row.app_id is not None}
+    if not ids:
+        return {}
+    return {
+        app.id: app
+        for app in db.scalars(select(MerchantApp).where(MerchantApp.id.in_(ids)))
+    }
+
+
 @router.get("/qrcodes", summary="二维码资产")
 def qrcodes(
     q: str | None = None,
     channel: str | None = None,
     status: str | None = None,
     merchant_id: int | None = None,
+    app_public_id: str | None = None,
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:qrcode:list")),
 ):
     stmt = select(QrCode).order_by(QrCode.id.desc())
+    app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
     if channel:
         stmt = stmt.where(QrCode.channel == channel)
     if status:
         stmt = stmt.where(QrCode.status == status)
     if merchant_id:
         stmt = stmt.where(QrCode.merchant_id == merchant_id)
+    if app is not None:
+        stmt = stmt.where(QrCode.app_id == app.id)
     if q and q.strip():
         term = f"%{q.strip()}%"
         stmt = stmt.where(or_(QrCode.name.like(term), QrCode.content.like(term), QrCode.remark.like(term)))
     rows = list(db.scalars(stmt))
     names = _qr_names(db)
-    return success([serialize_qrcode(row, names.get(row.merchant_id, "")) for row in rows])
+    apps = _qr_apps(db, rows)
+    return success(
+        [
+            serialize_qrcode(
+                row,
+                names.get(row.merchant_id, ""),
+                apps.get(row.app_id),
+            )
+            for row in rows
+        ]
+    )
 
 
 def _read_upload(file: UploadFile) -> bytes:
@@ -1053,10 +1199,16 @@ def new_qrcode(
     content: str = Form(""),
     remark: str = Form(""),
     merchant_id: int = Form(...),
+    app_public_id: str = Form(""),
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:qrcode:manage")),
 ):
     fixed_amount = money_from_decimal(fixed_amount_yuan) if amount_mode == "fixed" else None
+    if not (app_public_id or "").strip():
+        raise BusinessError("请选择所属应用")
+    app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
+    if app is None:
+        raise BusinessError("请选择所属应用")
     qr, recognition = create_qrcode(
         db,
         merchant_id=merchant_id,
@@ -1069,13 +1221,15 @@ def new_qrcode(
         image_bytes=_read_upload(file),
         content_type=file.content_type or "",
         created_by_user_id=auth.user.id,
+        app_id=app.id,
     )
     _audit(
         db, auth, "qrcode.create", merchant_id=qr.merchant_id,
+        app_id=qr.app_id,
         target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
     )
     db.commit()
-    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, "")), "recognition": recognition}, "二维码已保存并识别")
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, ""), app), "recognition": recognition}, "二维码已保存并识别")
 
 
 @router.patch("/qrcodes/{qr_id}", summary="编辑二维码")
@@ -1090,16 +1244,39 @@ def edit_qrcode(
     qr = db.get(QrCode, qr_id)
     if qr is None:
         raise NotFoundError("二维码不存在")
+    old_app = db.get(MerchantApp, qr.app_id)
+    old_app_id = qr.app_id
+    if "app_public_id" in payload:
+        raw = payload.get("app_public_id")
+        if not raw:
+            raise BusinessError("二维码必须归属一个应用")
+        new_owner = resolve_app_scope(
+            db, str(raw), merchant_id=qr.merchant_id
+        )
+        if new_owner is None:
+            raise BusinessError("二维码必须归属一个应用")
+        if new_owner.id != qr.app_id and new_owner.status != "active":
+            raise BusinessError("目标应用已停用")
+        qr.app_id = new_owner.id
     fixed_amount = payload.get("fixed_amount")
     if fixed_amount is not None and (isinstance(fixed_amount, bool) or not isinstance(fixed_amount, int) or fixed_amount <= 0):
         raise BusinessError("固定金额必须使用大于零的整数分")
     update_qrcode(db, qr, payload, fixed_amount=fixed_amount)
+    current_app = db.get(MerchantApp, qr.app_id)
     _audit(
         db, auth, "qrcode.update", merchant_id=qr.merchant_id,
-        target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
+        app_id=qr.app_id,
+        target_type="qrcode", target_id=qr.public_id,
+        detail=(
+            f"{qr.name}；归属 {old_app.name if old_app else '未知应用'}"
+            f" -> {current_app.name if current_app else '未知应用'}"
+            if old_app_id != qr.app_id
+            else qr.name
+        ),
+        request=request,
     )
     db.commit()
-    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, ""))}, "二维码已更新")
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, ""), current_app)}, "二维码已更新")
 
 
 @router.post("/qrcodes/{qr_id}/recognize", summary="重新识别二维码")
@@ -1116,10 +1293,11 @@ def recognize(
     recognition = recognize_qrcode(db, qr)
     _audit(
         db, auth, "qrcode.recognize", merchant_id=qr.merchant_id,
+        app_id=qr.app_id,
         target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
     )
     db.commit()
-    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, "")), "recognition": recognition})
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, ""), db.get(MerchantApp, qr.app_id)), "recognition": recognition})
 
 
 @router.post("/qrcodes/{qr_id}/image", summary="替换二维码图片")
@@ -1137,10 +1315,11 @@ def replace_image(
     recognition = replace_qrcode_image(db, qr, _read_upload(file), file.content_type or "")
     _audit(
         db, auth, "qrcode.replace_image", merchant_id=qr.merchant_id,
+        app_id=qr.app_id,
         target_type="qrcode", target_id=qr.public_id, detail=qr.name, request=request,
     )
     db.commit()
-    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, "")), "recognition": recognition})
+    return success({"qrcode": serialize_qrcode(qr, _qr_names(db).get(qr.merchant_id, ""), db.get(MerchantApp, qr.app_id)), "recognition": recognition})
 
 
 @router.get("/qrcodes/{qr_id}/image", summary="读取二维码图片")
@@ -1166,10 +1345,11 @@ def delete_qrcode(
     qr = db.get(QrCode, qr_id)
     if qr is None:
         raise NotFoundError("二维码不存在")
-    merchant_id, public_id, name = qr.merchant_id, qr.public_id, qr.name
+    merchant_id, public_id, name, app_id = qr.merchant_id, qr.public_id, qr.name, qr.app_id
     db.delete(qr)
     _audit(
         db, auth, "qrcode.delete", merchant_id=merchant_id,
+        app_id=app_id,
         target_type="qrcode", target_id=public_id, detail=name, request=request,
     )
     db.commit()
@@ -1180,16 +1360,37 @@ def delete_qrcode(
 def audit(
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=200),
+    merchant_id: int | None = None,
+    app_public_id: str | None = None,
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:audit:list")),
 ):
-    total = int(db.scalar(select(func.count()).select_from(AuditLog)) or 0)
+    app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
+    stmt = select(AuditLog)
+    if merchant_id is not None:
+        stmt = stmt.where(AuditLog.merchant_id == merchant_id)
+    if app is not None:
+        stmt = stmt.where(AuditLog.app_id == app.id)
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = list(
         db.scalars(
-            select(AuditLog).order_by(AuditLog.id.desc()).offset((page - 1) * page_size).limit(page_size)
+            stmt.order_by(AuditLog.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
         )
     )
     names = _merchant_names(db)
+    app_ids = {row.app_id for row in rows if row.app_id is not None}
+    apps = (
+        {
+            row.id: row
+            for row in db.scalars(
+                select(MerchantApp).where(MerchantApp.id.in_(app_ids))
+            )
+        }
+        if app_ids
+        else {}
+    )
     items = [
         {
             "id": row.id,
@@ -1197,6 +1398,9 @@ def audit(
             "actor_type": row.actor_type,
             "merchant_id": row.merchant_id,
             "merchant_name": names.get(row.merchant_id, ""),
+            "app_id": row.app_id,
+            "app_public_id": apps[row.app_id].public_id if row.app_id in apps else None,
+            "app_name": apps[row.app_id].name if row.app_id in apps else "",
             "action": row.action,
             "target_type": row.target_type,
             "target_id": row.target_id,

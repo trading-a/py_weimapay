@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
+import { useScopedLoader } from '../../composables/useScopedLoader'
 import { channelName, dt, money, paymentStatus, statusClass } from '../../utils/format'
 
 const router = useRouter()
@@ -16,7 +17,7 @@ const pageSize = ref(20)
 async function load() {
   loading.value = true
   try {
-    const params: any = { page: page.value, page_size: pageSize.value }
+    const params: any = { page: page.value, page_size: pageSize.value, ...scope.scopeParams }
     Object.entries(filters).forEach(([k, v]) => { if (v) params[k] = v })
     const res = await http.get('/console/payments', { params }) as any
     items.value = res.items
@@ -28,13 +29,13 @@ function search() { page.value = 1; load() }
 function reset() { Object.assign(filters, { q: '', status: '', channel: '', date_from: '', date_to: '' }); page.value = 1; load() }
 function changePage(value: number) { page.value = value; load() }
 function go(id: number) { router.push(`/console/payments/${id}`) }
-onMounted(load)
+const scope = useScopedLoader(load)
 </script>
 
 <template>
   <div>
     <div class="page-head">
-      <div><span class="eyebrow">Payments ledger</span><h1>支付订单</h1><p>每一笔订单都保留原始金额、渠道尝试、通知确认和退款记录。只有已支付状态计入成功收款。</p></div>
+      <div><span class="eyebrow">Payments ledger</span><h1>支付订单</h1><p>当前范围：{{ scope.scopeLabel }}。每一笔订单都保留原始金额、渠道尝试、通知确认和退款记录，只有已支付状态计入成功收款。</p></div>
     </div>
     <section class="panel">
       <div class="toolbar">
@@ -68,7 +69,7 @@ onMounted(load)
               <td class="muted">{{ dt(p.created_at) }}<span class="cell-sub">更新 {{ dt(p.updated_at) }}</span></td>
               <td style="text-align:right;color:#95a097">→</td>
             </tr>
-            <tr v-if="!loading && !items.length"><td colspan="7"><div class="empty"><strong>没有符合条件的订单</strong>调整筛选条件后再试，或者换一个日期范围。</div></td></tr>
+            <tr v-if="!loading && !items.length"><td colspan="7"><div class="empty"><strong>没有符合条件的订单</strong>当前范围为“{{ scope.scopeLabel }}”，可调整筛选条件、日期范围或应用视角。</div></td></tr>
           </tbody>
         </table>
       </div>
@@ -78,4 +79,3 @@ onMounted(load)
 </template>
 
 <style scoped>.pagination-wrap { display:flex; justify-content:center; padding:18px; border-top:1px solid var(--line); }</style>
-

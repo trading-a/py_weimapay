@@ -17,7 +17,12 @@ def _scope_condition(query, merchant_id: int | None):  # noqa: ANN001
     return query
 
 
-def overview(db: Session, merchant_id: int | None, days: int = 14) -> dict:
+def overview(
+    db: Session,
+    merchant_id: int | None,
+    days: int = 14,
+    app_id: int | None = None,
+) -> dict:
     days = max(1, min(days, 90))
     now = now_utc()
     today_local = local_day(now)
@@ -33,6 +38,8 @@ def overview(db: Session, merchant_id: int | None, days: int = 14) -> dict:
     }
     payment_query = select(Payment).where(Payment.paid_at.is_not(None), Payment.paid_at >= start)
     payment_query = _scope_condition(payment_query, merchant_id)
+    if app_id is not None:
+        payment_query = payment_query.where(Payment.app_id == app_id)
     payments = list(
         db.scalars(payment_query.where(Payment.status == "succeeded").order_by(Payment.paid_at))
     )
@@ -56,6 +63,7 @@ def overview(db: Session, merchant_id: int | None, days: int = 14) -> dict:
                 Refund.completed_at.is_not(None),
                 Refund.completed_at >= start,
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
+                *([] if app_id is None else [Refund.app_id == app_id]),
             )
             .order_by(Refund.completed_at)
         )
@@ -69,10 +77,14 @@ def overview(db: Session, merchant_id: int | None, days: int = 14) -> dict:
     created_query = select(func.count(Payment.id)).where(Payment.created_at >= start)
     if merchant_id is not None:
         created_query = created_query.where(Payment.merchant_id == merchant_id)
+    if app_id is not None:
+        created_query = created_query.where(Payment.app_id == app_id)
     created_count = int(db.scalar(created_query) or 0)
     recent_query = select(Payment).order_by(Payment.created_at.desc()).limit(6)
     if merchant_id is not None:
         recent_query = recent_query.where(Payment.merchant_id == merchant_id)
+    if app_id is not None:
+        recent_query = recent_query.where(Payment.app_id == app_id)
     recent = list(db.scalars(recent_query))
     return {
         "range": {"days": days, "from": day_keys[0], "to": day_keys[-1], "timezone": get_settings().timezone},
@@ -102,6 +114,7 @@ def statistics(
     merchant_id: int | None,
     days: int = 30,
     channel: str | None = None,
+    app_id: int | None = None,
 ) -> dict:
     """按成功收款/退款发生时间统计，同时给出期间创建单的当前状态分布。"""
     days = max(1, min(days, 90))
@@ -131,6 +144,7 @@ def statistics(
                 Payment.created_at >= start,
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
                 *([] if not channel else [Payment.channel == channel]),
+                *([] if app_id is None else [Payment.app_id == app_id]),
             )
         )
     )
@@ -148,6 +162,7 @@ def statistics(
                 Payment.status == "succeeded",
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
                 *([] if not channel else [Payment.channel == channel]),
+                *([] if app_id is None else [Payment.app_id == app_id]),
             )
         )
     )
@@ -204,6 +219,7 @@ def statistics(
                 Refund.completed_at >= start,
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
                 *([] if not channel else [Payment.channel == channel]),
+                *([] if app_id is None else [Refund.app_id == app_id]),
             )
         ).all()
     )
@@ -262,6 +278,7 @@ def statistics(
             "timezone": tz,
             "channel": channel or "",
             "merchant_id": merchant_id,
+            "app_id": app_id,
         },
         "totals": {
             "paid_amount": paid_total,

@@ -34,6 +34,10 @@ from app.services.permissions import (
 from app.services.urls import normalize_domains, parse_list, validate_callback_url
 
 
+DEFAULT_APP_NAME = "默认收款应用"
+DEFAULT_APP_FEE_BPS = 38
+
+
 def get_merchant(db: Session, merchant_id: int) -> Merchant:
     merchant = db.get(Merchant, merchant_id)
     if merchant is None:
@@ -332,7 +336,11 @@ def _clean_app_payload(
 
 
 def create_app(db: Session, merchant_id: int, payload: dict) -> tuple[MerchantApp, dict]:
-    get_merchant(db, merchant_id)
+    merchant = db.scalar(
+        select(Merchant).where(Merchant.id == merchant_id).with_for_update()
+    )
+    if merchant is None:
+        raise not_found("商户不存在")
     app = MerchantApp(
         public_id=new_token("app_", 10),
         merchant_id=merchant_id,
@@ -353,6 +361,52 @@ def create_app(db: Session, merchant_id: int, payload: dict) -> tuple[MerchantAp
         "legacy_key": decrypt_secret(app.legacy_key_enc),
         "v2_secret": decrypt_secret(app.v2_secret_enc),
     }
+
+
+def _default_app_payload(db: Session) -> dict:
+    """Use the same ordinary, editable defaults as a first application."""
+    enabled_channels = list(
+        db.scalars(
+            select(ChannelAccount.code)
+            .where(ChannelAccount.enabled.is_(True))
+            .order_by(ChannelAccount.sort_order, ChannelAccount.id)
+        )
+    )
+    return {
+        "name": DEFAULT_APP_NAME,
+        "status": "active",
+        "allowed_channels": enabled_channels,
+        "fee_bps": DEFAULT_APP_FEE_BPS,
+        "legacy_timeout_minutes": 5,
+        "default_notify_url": "",
+        "default_return_url": "",
+        "allowed_domains": "",
+        "allowed_query_ips": "",
+    }
+
+
+def ensure_first_app(db: Session, merchant_id: int) -> tuple[MerchantApp | None, bool]:
+    """Create the ordinary default app only when the merchant has no app at all.
+
+    Locking the merchant row serializes this check with manual creation and
+    concurrent approval requests. Disabled or renamed apps still count as
+    existing, so the default is never recreated for an established merchant.
+    """
+    merchant = db.scalar(
+        select(Merchant).where(Merchant.id == merchant_id).with_for_update()
+    )
+    if merchant is None:
+        raise not_found("商户不存在")
+    existing_id = db.scalar(
+        select(MerchantApp.id)
+        .where(MerchantApp.merchant_id == merchant_id)
+        .with_for_update()
+        .limit(1)
+    )
+    if existing_id is not None:
+        return None, False
+    app, _ = create_app(db, merchant_id, _default_app_payload(db))
+    return app, True
 
 
 def update_app(db: Session, app: MerchantApp, payload: dict) -> tuple[MerchantApp, dict | None]:

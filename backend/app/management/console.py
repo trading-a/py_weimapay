@@ -34,12 +34,14 @@ from app.models import (
     Refund,
     User,
 )
+from app.services.app_scope import resolve_app_filter, resolve_app_scope
 from app.services.auth import AuthContext, add_audit
 from app.services.control import (
     add_merchant_member,
     change_member_role,
     create_app,
     create_merchant,
+    ensure_first_app,
     get_merchant,
     list_merchant_members,
     publish_app,
@@ -90,6 +92,7 @@ def _enrich_payment(db: Session, payment: Payment) -> dict:
     app = db.get(MerchantApp, payment.app_id)
     data["merchant_name"] = merchant.name if merchant else "未知商户"
     data["app_name"] = app.name if app else payment.app_public_id
+    data["app_public_id"] = payment.app_public_id
     return data
 
 
@@ -101,16 +104,25 @@ def _enrich_refund(db: Session, refund: Refund, payment: Payment | None = None) 
     data["merchant_order_no"] = payment.merchant_order_no if payment else None
     data["merchant_id"] = refund.merchant_id
     merchant = db.get(Merchant, refund.merchant_id)
+    app = db.get(MerchantApp, refund.app_id)
     data["merchant_name"] = merchant.name if merchant else "未知商户"
+    data["app_public_id"] = app.public_id if app else None
+    data["app_name"] = app.name if app else "未知应用"
     return data
 
 
-def _job_view(job: NotificationJob, payment: Payment | None = None) -> dict:
+def _job_view(
+    job: NotificationJob,
+    payment: Payment | None = None,
+    app: MerchantApp | None = None,
+) -> dict:
     return {
         "id": job.id,
         "event_id": job.event_id,
         "event_type": job.event_type,
         "mode": job.mode,
+        "app_public_id": app.public_id if app else None,
+        "app_name": app.name if app else "未知应用",
         "payment_id": job.payment_id,
         "payment_public_id": payment.public_id if payment else None,
         "merchant_order_no": payment.merchant_order_no if payment else None,
@@ -160,7 +172,8 @@ def _merchant_app_push_view(log: AppPushLog, db: Session, merchant_id: int) -> d
         "client_ip": log.client_ip,
         "duration_ms": log.duration_ms,
         "app_id": log.app_id,
-        "app_name": app.name if app else "未知应用",
+        "app_public_id": app.public_id if app else None,
+        "app_name": app.name if app else ("未识别应用" if log.app_id is None else "未知应用"),
         "payment_id": log.payment_id,
         "payment_public_id": payment.public_id if payment else None,
         "order_no": payment.order_no if payment else None,
@@ -175,10 +188,15 @@ def _merchant_app_push_view(log: AppPushLog, db: Session, merchant_id: int) -> d
 
 
 @router.get("/summary")
-def summary(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db)):
+def summary(
+    app_public_id: str | None = None,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
     if ctx.is_platform:
         require_platform(ctx, "platform:dashboard:read")
-        data = overview(db, None, 14)
+        app = resolve_app_scope(db, app_public_id)
+        data = overview(db, None, 14, app_id=app.id if app else None)
         data["recent_payments"] = [_enrich_payment(db, p) for p in data["recent_payments"]]
         merchant_counts = {
             status: count
@@ -202,7 +220,8 @@ def summary(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db))
         return data
     if ctx.merchant_id is not None:
         require_active_merchant(ctx, "merchant:stats:read")
-        data = overview(db, ctx.merchant_id, 14)
+        app = resolve_app_scope(db, app_public_id, merchant_id=ctx.merchant_id)
+        data = overview(db, ctx.merchant_id, 14, app_id=app.id if app else None)
         data["recent_payments"] = [_enrich_payment(db, p) for p in data["recent_payments"]]
         data["scope"] = {"type": "merchant", "merchant_id": ctx.merchant_id}
         data["merchant"] = serialize_merchant(ctx.merchant, role=ctx.membership.role)
@@ -213,15 +232,18 @@ def summary(ctx: AuthContext = Depends(get_auth), db: Session = Depends(get_db))
 @router.get("/stats")
 def stats(
     days: int = Query(14, ge=1, le=90),
+    app_public_id: str | None = None,
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
     if ctx.is_platform:
         require_platform(ctx, "platform:dashboard:read")
         merchant_id = None
+        app = resolve_app_scope(db, app_public_id)
     else:
         merchant_id = require_active_merchant(ctx, "merchant:stats:read")
-    data = overview(db, merchant_id, days)
+        app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
+    data = overview(db, merchant_id, days, app_id=app.id if app else None)
     data["recent_payments"] = [_enrich_payment(db, p) for p in data["recent_payments"]]
     return data
 
@@ -231,6 +253,7 @@ def statistics_view(
     days: int = Query(30, ge=1, le=90),
     channel: str | None = None,
     merchant_id: int | None = None,
+    app_public_id: str | None = None,
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
@@ -241,7 +264,14 @@ def statistics_view(
             raise not_found("商户不存在")
     else:
         target_merchant_id = require_active_merchant(ctx, "merchant:stats:read")
-    return build_statistics(db, target_merchant_id, days=days, channel=channel or None)
+    app = resolve_app_scope(db, app_public_id, merchant_id=target_merchant_id)
+    return build_statistics(
+        db,
+        target_merchant_id,
+        days=days,
+        channel=channel or None,
+        app_id=app.id if app else None,
+    )
 
 
 @router.get("/merchants")
@@ -339,24 +369,45 @@ def approve_merchant(
     db: Session = Depends(get_db),
 ):
     require_platform(ctx, "platform:merchants:review")
-    merchant = get_merchant(db, merchant_id)
-    if merchant.status == "active":
-        return {"merchant": serialize_merchant(merchant)}
-    merchant.status = "active"
-    merchant.approved_at = now_utc()
-    merchant.review_reason = str(payload.get("reason") or "审核通过")[:500]
-    republish_merchant(db, merchant.id)
-    add_audit(
-        db,
-        action="merchant.approve",
-        actor_user_id=ctx.user.id,
-        merchant_id=merchant.id,
-        target_type="merchant",
-        target_id=merchant.public_id,
-        detail=merchant.review_reason,
+    merchant = db.scalar(
+        select(Merchant).where(Merchant.id == merchant_id).with_for_update()
     )
+    if merchant is None:
+        raise not_found("商户不存在")
+    actor_type = "platform_admin" if ctx.is_platform else "merchant_user"
+    if merchant.status != "active":
+        merchant.status = "active"
+        merchant.approved_at = now_utc()
+        merchant.review_reason = str(payload.get("reason") or "审核通过")[:500]
+        republish_merchant(db, merchant.id)
+        add_audit(
+            db,
+            action="merchant.approve",
+            actor_user_id=ctx.user.id,
+            actor_type=actor_type,
+            merchant_id=merchant.id,
+            target_type="merchant",
+            target_id=merchant.public_id,
+            detail=merchant.review_reason,
+        )
+    app, created = ensure_first_app(db, merchant.id)
+    if created and app is not None:
+        add_audit(
+            db,
+            action="app.create",
+            actor_user_id=ctx.user.id,
+            actor_type=actor_type,
+            merchant_id=merchant.id,
+            app_id=app.id,
+            target_type="app",
+            target_id=app.public_id,
+            detail="商户审批通过，自动创建默认收款应用",
+        )
     db.commit()
-    return {"merchant": serialize_merchant(merchant)}
+    return {
+        "merchant": serialize_merchant(merchant),
+        "default_app_created": created,
+    }
 
 
 @router.post("/merchants/{merchant_id}/suspend")
@@ -483,6 +534,26 @@ def apps(
     return {"items": items}
 
 
+@router.get("/app-options")
+def app_options(
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    """Lightweight picker data; finance members do not need app management access."""
+    merchant_id = require_active_merchant(ctx, "merchant:stats:read")
+    rows = db.scalars(
+        select(MerchantApp)
+        .where(MerchantApp.merchant_id == merchant_id)
+        .order_by(MerchantApp.id)
+    )
+    return {
+        "items": [
+            {"public_id": app.public_id, "name": app.name, "status": app.status}
+            for app in rows
+        ]
+    }
+
+
 @router.post("/apps")
 def new_app(
     payload: dict,
@@ -496,6 +567,7 @@ def new_app(
         action="app.create",
         actor_user_id=ctx.user.id,
         merchant_id=merchant_id,
+        app_id=app.id,
         target_type="app",
         target_id=app.public_id,
         detail=app.name,
@@ -526,6 +598,7 @@ def edit_app(
         action="app.update",
         actor_user_id=ctx.user.id,
         merchant_id=app.merchant_id,
+        app_id=app.id,
         target_type="app",
         target_id=app.public_id,
         detail=app.name,
@@ -547,6 +620,7 @@ def app_monitor_config(
         action="app.monitor_config.view",
         actor_user_id=ctx.user.id,
         merchant_id=app.merchant_id,
+        app_id=app.id,
         target_type="app",
         target_id=app.public_id,
         detail=app.name,
@@ -576,6 +650,7 @@ def app_credentials(
         action="app.credentials.view",
         actor_user_id=ctx.user.id,
         merchant_id=app.merchant_id,
+        app_id=app.id,
         target_type="app",
         target_id=app.public_id,
         detail=app.name,
@@ -603,6 +678,7 @@ def rotate_app_legacy_secret(
         action="app.rotate_legacy_secret",
         actor_user_id=ctx.user.id,
         merchant_id=app.merchant_id,
+        app_id=app.id,
         target_type="app",
         target_id=app.public_id,
     )
@@ -623,6 +699,7 @@ def rotate_app_secret(
         action="app.rotate_v2_secret",
         actor_user_id=ctx.user.id,
         merchant_id=app.merchant_id,
+        app_id=app.id,
         target_type="app",
         target_id=app.public_id,
     )
@@ -692,8 +769,17 @@ def edit_channel(
     return {"channel": _serialize_channel(channel)}
 
 
-def _payment_filters(stmt, ctx: AuthContext, status: str | None, q: str | None, channel: str | None):
+def _payment_filters(
+    stmt,
+    ctx: AuthContext,
+    status: str | None,
+    q: str | None,
+    channel: str | None,
+    app_id: int | None = None,
+):
     stmt = _payment_scope(stmt, ctx)
+    if app_id is not None:
+        stmt = stmt.where(Payment.app_id == app_id)
     if status:
         if status not in PAYMENT_STATUSES:
             raise bad_request("支付状态不正确")
@@ -719,6 +805,7 @@ def payments(
     channel: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    app_public_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     ctx: AuthContext = Depends(get_auth),
@@ -727,8 +814,13 @@ def payments(
     require_scope_permission(
         ctx, platform="platform:payments:read", merchant="merchant:payments:read"
     )
+    app = resolve_app_scope(
+        db,
+        app_public_id,
+        merchant_id=None if ctx.is_platform else ctx.merchant_id,
+    )
     base = select(Payment)
-    base = _payment_filters(base, ctx, status, q, channel)
+    base = _payment_filters(base, ctx, status, q, channel, app.id if app else None)
     if date_from:
         try:
             base = base.where(Payment.created_at >= local_day_start_utc(date_from))
@@ -794,10 +886,21 @@ def payment_detail(
             .order_by(NotificationJob.id.desc())
         )
     )
+    app_ids = {job.app_id for job in jobs}
+    job_apps = (
+        {
+            app.id: app
+            for app in db.scalars(select(MerchantApp).where(MerchantApp.id.in_(app_ids)))
+        }
+        if app_ids
+        else {}
+    )
     data = _enrich_payment(db, payment)
     data["attempts"] = [serialize_attempt(a) for a in attempts]
     data["refunds"] = [_enrich_refund(db, r, payment) for r in refunds]
-    data["notifications"] = [_job_view(j, payment) for j in jobs]
+    data["notifications"] = [
+        _job_view(j, payment, job_apps.get(j.app_id)) for j in jobs
+    ]
     data["can_refund"] = (
         payment.status == "succeeded"
         and (
@@ -812,6 +915,7 @@ def payment_detail(
 @router.get("/refunds")
 def refunds(
     status: str | None = None,
+    app_public_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     ctx: AuthContext = Depends(get_auth),
@@ -820,9 +924,16 @@ def refunds(
     require_scope_permission(
         ctx, platform="platform:refunds:read", merchant="merchant:refunds:read"
     )
+    app = resolve_app_scope(
+        db,
+        app_public_id,
+        merchant_id=None if ctx.is_platform else ctx.merchant_id,
+    )
     stmt = select(Refund).join(Payment, Payment.id == Refund.payment_id)
     if not ctx.is_platform:
         stmt = stmt.where(Payment.merchant_id == ctx.merchant_id)
+    if app is not None:
+        stmt = stmt.where(Refund.app_id == app.id)
     if status:
         stmt = stmt.where(Refund.status == status)
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
@@ -866,6 +977,7 @@ def refund_payment(
         action="payment.refund",
         actor_user_id=ctx.user.id,
         merchant_id=payment.merchant_id,
+        app_id=payment.app_id,
         target_type="payment",
         target_id=payment.public_id,
         detail=f"amount={amount}",
@@ -880,6 +992,7 @@ def refund_payment(
 @router.get("/notifications")
 def notifications(
     status: str | None = None,
+    app_public_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     ctx: AuthContext = Depends(get_auth),
@@ -888,9 +1001,16 @@ def notifications(
     require_scope_permission(
         ctx, platform="platform:notifications:read", merchant="merchant:notifications:read"
     )
+    app = resolve_app_scope(
+        db,
+        app_public_id,
+        merchant_id=None if ctx.is_platform else ctx.merchant_id,
+    )
     stmt = select(NotificationJob)
     if not ctx.is_platform:
         stmt = stmt.where(NotificationJob.merchant_id == ctx.merchant_id)
+    if app is not None:
+        stmt = stmt.where(NotificationJob.app_id == app.id)
     if status:
         stmt = stmt.where(NotificationJob.status == status)
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
@@ -901,9 +1021,24 @@ def notifications(
             .limit(page_size)
         )
     )
+    app_ids = {job.app_id for job in rows}
+    apps = (
+        {
+            item.id: item
+            for item in db.scalars(select(MerchantApp).where(MerchantApp.id.in_(app_ids)))
+        }
+        if app_ids
+        else {}
+    )
     items = []
     for job in rows:
-        items.append(_job_view(job, db.get(Payment, job.payment_id)))
+        items.append(
+            _job_view(
+                job,
+                db.get(Payment, job.payment_id),
+                apps.get(job.app_id),
+            )
+        )
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
@@ -925,6 +1060,7 @@ def resend(
         action="notification.resend",
         actor_user_id=ctx.user.id,
         merchant_id=job.merchant_id,
+        app_id=job.app_id,
         target_type="notification",
         target_id=str(job.id),
     )
@@ -936,6 +1072,7 @@ def resend(
 def app_push_events(
     outcome: str | None = None,
     app_id: int | None = None,
+    app_public_id: str | None = None,
     keyword: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -943,11 +1080,14 @@ def app_push_events(
     db: Session = Depends(get_db),
 ):
     merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    app = resolve_app_filter(
+        db, app_public_id, app_id, merchant_id=merchant_id
+    )
     stmt = select(AppPushLog).where(AppPushLog.merchant_id == merchant_id)
     if outcome:
         stmt = stmt.where(AppPushLog.outcome == outcome.strip())
-    if app_id:
-        stmt = stmt.where(AppPushLog.app_id == app_id)
+    if app is not None:
+        stmt = stmt.where(AppPushLog.app_id == app.id)
     if keyword and keyword.strip():
         like = f"%{keyword.strip()}%"
         payment_ids = select(Payment.id).where(
@@ -982,22 +1122,26 @@ def app_push_events(
 @router.get("/app-push/summary")
 def app_push_summary(
     app_id: int | None = None,
+    app_public_id: str | None = None,
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
     merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    app = resolve_app_filter(
+        db, app_public_id, app_id, merchant_id=merchant_id
+    )
     stmt = select(AppPushLog.outcome, func.count()).where(
         AppPushLog.merchant_id == merchant_id
     )
-    if app_id:
-        stmt = stmt.where(AppPushLog.app_id == app_id)
+    if app is not None:
+        stmt = stmt.where(AppPushLog.app_id == app.id)
     stmt = stmt.group_by(AppPushLog.outcome)
     counts = {str(outcome): int(count) for outcome, count in db.execute(stmt).all()}
     last_stmt = select(func.max(AppPushLog.created_at)).where(
         AppPushLog.merchant_id == merchant_id
     )
-    if app_id:
-        last_stmt = last_stmt.where(AppPushLog.app_id == app_id)
+    if app is not None:
+        last_stmt = last_stmt.where(AppPushLog.app_id == app.id)
     return {
         "total": sum(counts.values()),
         "accepted": counts.get("accepted", 0),
@@ -1061,7 +1205,11 @@ def app_push_detail(
     job = db.get(NotificationJob, log.notification_job_id) if log.notification_job_id else None
     if job is not None and job.merchant_id != merchant_id:
         job = None
-    data["notification"] = _job_view(job, payment) if job else None
+    data["notification"] = (
+        _job_view(job, payment, db.get(MerchantApp, job.app_id))
+        if job
+        else None
+    )
     attempts = (
         list(
             db.scalars(

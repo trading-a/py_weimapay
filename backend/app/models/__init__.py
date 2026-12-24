@@ -121,12 +121,16 @@ class ChannelAccount(TimeColumns, ControlBase):
 
 class AuditLog(ControlBase):
     __tablename__ = "ctl_audit_logs"
-    __table_args__ = (Index("ix_audit_scope_created", "merchant_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_audit_scope_created", "merchant_id", "created_at"),
+        Index("ix_audit_scope_app", "merchant_id", "app_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     actor_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     actor_type: Mapped[str] = mapped_column(String(24), default="merchant_user", nullable=False)
     merchant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    app_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     action: Mapped[str] = mapped_column(String(80), nullable=False)
     target_type: Mapped[str] = mapped_column(String(40), default="", nullable=False)
     target_id: Mapped[str] = mapped_column(String(80), default="", nullable=False)
@@ -159,11 +163,13 @@ class QrCode(TimeColumns, ControlBase):
     __table_args__ = (
         Index("ix_qrcode_merchant_status", "merchant_id", "status"),
         Index("ix_qrcode_merchant_channel", "merchant_id", "channel"),
+        Index("ix_qrcode_merchant_app", "merchant_id", "app_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     public_id: Mapped[str] = mapped_column(String(48), unique=True, nullable=False)
     merchant_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    app_id: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     channel: Mapped[str] = mapped_column(String(40), nullable=False)
     amount_mode: Mapped[str] = mapped_column(String(16), default="any", nullable=False)

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
+import { useScopedLoader } from '../../composables/useScopedLoader'
 import { fullDt, money, notifyStatus, paymentStatus, statusClass } from '../../utils/format'
 
 interface Summary {
@@ -53,8 +54,7 @@ const summary = ref<Summary>({
   error: 0,
   last_received_at: null,
 })
-const apps = ref<any[]>([])
-const filters = reactive({ outcome: '', app_id: '' as number | '', keyword: '' })
+const filters = reactive({ outcome: '', keyword: '' })
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<any>(null)
@@ -110,7 +110,7 @@ async function load() {
         page: page.value,
         page_size: pageSize,
         outcome: filters.outcome || undefined,
-        app_id: filters.app_id === '' ? undefined : filters.app_id,
+        ...scope.scopeParams,
         keyword: filters.keyword.trim() || undefined,
       },
     })) as any
@@ -126,17 +126,8 @@ async function load() {
 async function loadSummary() {
   try {
     summary.value = (await http.get('/console/app-push/summary', {
-      params: { app_id: filters.app_id === '' ? undefined : filters.app_id },
+      params: { ...scope.scopeParams },
     })) as unknown as Summary
-  } catch (e) {
-    ElMessage.error((e as Error).message)
-  }
-}
-
-async function loadApps() {
-  try {
-    const res = (await http.get('/console/apps')) as any
-    apps.value = res.items || []
   } catch (e) {
     ElMessage.error((e as Error).message)
   }
@@ -150,7 +141,6 @@ function search() {
 
 function resetFilters() {
   filters.outcome = ''
-  filters.app_id = ''
   filters.keyword = ''
   search()
 }
@@ -169,8 +159,8 @@ async function openDetail(row: any) {
   }
 }
 
-onMounted(async () => {
-  await Promise.all([loadApps(), loadSummary(), load()])
+const scope = useScopedLoader(async () => {
+  await Promise.all([loadSummary(), load()])
 })
 </script>
 
@@ -180,7 +170,7 @@ onMounted(async () => {
       <div>
         <span class="eyebrow">AppPush monitor</span>
         <h1>AppPush 监控</h1>
-        <p>查看移动 App 通过 /appPush 上报到平台的请求，以及验签、时间戳、订单匹配、支付确认和后续通知结果。这里只显示当前商户自己的记录。</p>
+        <p>当前范围：{{ scope.scopeLabel }}。查看移动 App 通过 /appPush 上报到平台的请求，以及验签、时间戳、订单匹配、支付确认和后续通知结果。</p>
       </div>
     </div>
     <div class="callout info" style="margin-bottom:16px">
@@ -192,7 +182,7 @@ onMounted(async () => {
       <div class="stat-card dark">
         <div class="label"><span>收到的请求</span><span>01</span></div>
         <div class="value">{{ summary.total }}</div>
-        <div class="sub">当前商户 / 应用范围</div>
+        <div class="sub">{{ scope.scopeLabel }}</div>
       </div>
       <div class="stat-card">
         <div class="label"><span>成功确认收款</span><span>02</span></div>
@@ -221,10 +211,6 @@ onMounted(async () => {
         <select v-model="filters.outcome" class="field-select" style="width:180px">
           <option value="">全部处理结果</option>
           <option v-for="(item, key) in outcomeMeta" :key="key" :value="key">{{ item.label }}</option>
-        </select>
-        <select v-model="filters.app_id" class="field-select" style="width:180px">
-          <option value="">全部应用</option>
-          <option v-for="app in apps" :key="app.id" :value="app.id">{{ app.name }}</option>
         </select>
         <input
           v-model="filters.keyword"

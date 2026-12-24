@@ -7,7 +7,16 @@ from sqlalchemy import func, select
 
 from app.core.db import SessionLocal, engine
 from app.core.errors import AppError
-from app.models import AppPublication, NotificationJob, Payment, Refund
+from app.models import (
+    AppPublication,
+    MerchantApp,
+    NotificationJob,
+    Payment,
+    Refund,
+    User,
+)
+from app.services.auth import hash_password
+from app.services.control import create_app, create_merchant, ensure_first_app
 from app.services.payments import (
     confirm_payment,
     create_payment,
@@ -164,3 +173,129 @@ def test_concurrent_confirmation_writes_one_outbox_event(data):
     finally:
         verify.close()
 
+
+def _new_merchant() -> int:
+    db = SessionLocal()
+    try:
+        owner = User(
+            email=f"concurrent-{threading.get_ident()}-{id(db)}@test.local",
+            password_hash=hash_password("Owner@123456"),
+            display_name="并发默认应用",
+            status="active",
+        )
+        db.add(owner)
+        db.flush()
+        merchant, _ = create_merchant(
+            db, name="并发默认应用商户", owner_user_id=owner.id
+        )
+        db.commit()
+        return merchant.id
+    finally:
+        db.close()
+
+
+def test_concurrent_approval_creates_exactly_one_default_app(data):
+    merchant_id = _new_merchant()
+    barrier = threading.Barrier(2)
+    created_flags: list[bool] = []
+    failures: list[str] = []
+    lock = threading.Lock()
+
+    def worker():
+        db = SessionLocal()
+        try:
+            barrier.wait(timeout=10)
+            _app, created = ensure_first_app(db, merchant_id)
+            db.commit()
+            with lock:
+                created_flags.append(created)
+        except Exception as exc:  # pragma: no cover - 定位数据库并发问题
+            db.rollback()
+            with lock:
+                failures.append(type(exc).__name__)
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert failures == []
+    assert sorted(created_flags) == [False, True]
+    with SessionLocal() as db:
+        apps = list(
+            db.scalars(
+                select(MerchantApp).where(MerchantApp.merchant_id == merchant_id)
+            )
+        )
+        assert len(apps) == 1
+        assert apps[0].name == "默认收款应用"
+
+
+def test_concurrent_first_app_creation_never_auto_creates_twice(data):
+    merchant_id = _new_merchant()
+    barrier = threading.Barrier(2)
+    auto_created: list[bool] = []
+    failures: list[str] = []
+    lock = threading.Lock()
+
+    def auto_worker():
+        db = SessionLocal()
+        try:
+            barrier.wait(timeout=10)
+            _app, created = ensure_first_app(db, merchant_id)
+            db.commit()
+            with lock:
+                auto_created.append(created)
+        except Exception as exc:  # pragma: no cover
+            db.rollback()
+            with lock:
+                failures.append(f"auto:{type(exc).__name__}:{exc}")
+        finally:
+            db.close()
+
+    def manual_worker():
+        db = SessionLocal()
+        try:
+            barrier.wait(timeout=10)
+            create_app(
+                db,
+                merchant_id,
+                {"name": "商户手工创建", "allowed_channels": ["wechat_qr"]},
+            )
+            db.commit()
+        except Exception as exc:  # pragma: no cover
+            db.rollback()
+            with lock:
+                failures.append(f"manual:{type(exc).__name__}:{exc}")
+        finally:
+            db.close()
+
+    threads = [
+        threading.Thread(target=auto_worker),
+        threading.Thread(target=manual_worker),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert failures == []
+    assert len(auto_created) == 1
+    assert auto_created[0] in {True, False}
+    with SessionLocal() as db:
+        apps = list(
+            db.scalars(
+                select(MerchantApp).where(MerchantApp.merchant_id == merchant_id)
+            )
+        )
+        names = {app.name for app in apps}
+        assert "商户手工创建" in names
+        if auto_created[0]:
+            assert names == {"默认收款应用", "商户手工创建"}
+            assert len(apps) == 2
+        else:
+            assert names == {"商户手工创建"}
+            assert len(apps) == 1

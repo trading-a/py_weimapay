@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../../api/http'
 import { useAuthStore } from '../../stores/auth'
+import { useAppScopeStore } from '../../stores/appScope'
 import { channelName, dt } from '../../utils/format'
 
 const auth = useAuthStore()
+const appScope = useAppScopeStore()
+const router = useRouter()
 const items = ref<any[]>([])
 const globalChannels = ref<any[]>([])
 const loading = ref(false)
@@ -181,13 +185,18 @@ function channelsOf(app: any): string {
   const codes = app.allowed_channels?.length ? app.allowed_channels : app.available_channels.filter((c: any) => c.enabled).map((c: any) => c.code)
   return codes.map(channelName).join(' / ') || '未配置'
 }
+async function viewBusiness(app: any) {
+  await appScope.ensureLoaded()
+  appScope.select(app.public_id)
+  await router.push('/console/payments')
+}
 onMounted(load)
 </script>
 
 <template>
   <div>
     <div class="page-head">
-      <div><span class="eyebrow">Applications & credentials</span><h1>应用管理</h1><p>应用是一个商户下的独立接入身份，拥有自己的旧版接入号、接口密钥、回调域名和允许使用的渠道。保存后会立即发布给网关。</p></div>
+      <div><span class="eyebrow">Applications & credentials</span><h1>应用管理</h1><p>应用是一个商户下的独立接入身份，拥有自己的旧版接入号、接口密钥、回调域名和允许使用的渠道。保存后会立即发布给网关；商户审核通过且尚无应用时，系统会自动创建“默认收款应用”。</p></div>
       <div class="actions apps-actions">
         <a href="/docs/legacy-api" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">旧版接口文档 ↗</a>
         <a href="/docs/api-v1" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">V1 接口文档 ↗</a>
@@ -208,6 +217,7 @@ onMounted(load)
             <td><span class="tag" :class="app.status === 'active' ? 'ok' : 'neutral'">{{ app.status === 'active' ? '已启用' : '已停用' }}</span></td>
             <td class="muted">{{ dt(app.updated_at) }}</td>
             <td class="app-actions">
+              <button v-if="auth.can('merchant:payments:read')" class="btn btn-quiet btn-sm" @click="viewBusiness(app)">查看业务</button>
               <button v-if="canManage" class="btn btn-ghost btn-sm" @click="openEdit(app)">配置</button>
               <button v-if="canManage" class="btn btn-ghost btn-sm" @click="openCredentials(app)">密钥管理</button>
               <button v-if="canManage" class="btn btn-ghost btn-sm" :disabled="!app.legacy_key_set" :title="app.legacy_key_set ? '查看监控端二维码和配置字符串' : '请先配置旧版通信密钥'" @click="openMonitorConfig(app)">监控端配置</button>

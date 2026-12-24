@@ -1,12 +1,21 @@
 <template>
   <div class="page-container" v-loading="loading">
-    <div class="page-header"><div><h2>数据统计</h2><p>全平台成功收款、退款、渠道与应用贡献；可按商户筛选。</p></div></div>
+    <div class="page-header"><div><h2>数据统计</h2><p>默认全平台成功收款、退款、渠道与应用贡献；按商户、应用筛选只收窄本页结果。</p></div></div>
     <div class="search-panel">
       <el-radio-group v-model="filters.days" @change="load">
         <el-radio-button :value="7">7 天</el-radio-button><el-radio-button :value="14">14 天</el-radio-button><el-radio-button :value="30">30 天</el-radio-button><el-radio-button :value="90">90 天</el-radio-button>
       </el-radio-group>
       <el-select v-model="filters.channel" clearable placeholder="全部渠道" style="width: 125px" @change="load"><el-option label="微信支付" value="wechat_qr" /><el-option label="支付宝" value="alipay_qr" /></el-select>
-      <el-select v-model="filters.merchant_id" clearable filterable placeholder="全部商户" style="width: 180px" @change="load"><el-option v-for="m in merchants" :key="m.id" :label="m.name" :value="m.id" /></el-select>
+      <BusinessScopeFilter
+        :merchants="scope.merchants.value"
+        :apps="scope.apps.value"
+        :merchant-id="scope.merchantId.value"
+        :app-public-id="scope.appPublicId.value"
+        :has-scope="scope.hasScope.value"
+        @merchant-change="scope.changeMerchant"
+        @app-change="scope.changeApp"
+        @clear="scope.clearScope"
+      />
     </div>
     <template v-if="data">
       <div class="stat-grid">
@@ -67,12 +76,13 @@ import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import { http } from '@/api/request'
+import BusinessScopeFilter from '@/components/BusinessScopeFilter.vue'
+import { useBusinessScope } from '@/composables/useBusinessScope'
 import { money, paymentStatus, tagType } from '@/utils/payment'
 
 const data = ref<any>(null)
-const merchants = ref<any[]>([])
 const loading = ref(false)
-const filters = reactive({ days: 30, channel: '', merchant_id: undefined as number | undefined })
+const filters = reactive({ days: 30, channel: '' })
 const chartRef = ref<HTMLDivElement | null>(null)
 let chart: echarts.ECharts | null = null
 
@@ -94,16 +104,15 @@ function renderChart() {
 async function load() {
   loading.value = true
   try {
-    data.value = await http.get<any>('/payment-admin/statistics', { params: { days: filters.days, channel: filters.channel || undefined, merchant_id: filters.merchant_id || undefined } })
+    data.value = await http.get<any>('/payment-admin/statistics', { params: { days: filters.days, channel: filters.channel || undefined, ...scope.scopeParams.value } })
     await nextTick()
     renderChart()
   } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
 }
 function onResize() { chart?.resize() }
+const scope = useBusinessScope(load)
 onMounted(async () => {
   window.addEventListener('resize', onResize)
-  try { merchants.value = (await http.get<any>('/payment-admin/merchants', { params: { page_size: 100 } })).items } catch { /* optional */ }
-  await load()
 })
 onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.dispose() })
 </script>
@@ -125,4 +134,3 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.d
 .share { text-align: right; font-size: 11px; color: #929b95; margin-top: 4px; }
 @media (max-width: 1100px) { .stat-grid { grid-template-columns: repeat(2, 1fr); } .chart-grid, .lower-grid { grid-template-columns: 1fr; } }
 </style>
-

@@ -16,24 +16,24 @@ const router = createRouter({
       component: () => import('../layouts/ConsoleLayout.vue'),
       meta: { auth: true },
       children: [
-        { path: '', name: 'dashboard', component: () => import('../views/console/Dashboard.vue'), meta: { title: '经营概览' } },
+        { path: '', name: 'dashboard', component: () => import('../views/console/Dashboard.vue'), meta: { title: '经营概览', appScope: true } },
         {
           path: 'statistics',
           name: 'statistics',
           component: () => import('../views/console/Statistics.vue'),
-          meta: { title: '数据统计', merchant: 'merchant:stats:read' },
+          meta: { title: '数据统计', merchant: 'merchant:stats:read', appScope: true },
         },
         {
           path: 'qrcodes',
           name: 'qrcodes',
           component: () => import('../views/console/QrCodes.vue'),
-          meta: { title: '二维码管理', merchant: 'merchant:qrcodes:read' },
+          meta: { title: '二维码管理', merchant: 'merchant:qrcodes:read', appScope: true },
         },
         {
           path: 'payments',
           name: 'payments',
           component: () => import('../views/console/Payments.vue'),
-          meta: { title: '支付订单', merchant: 'merchant:payments:read' },
+          meta: { title: '支付订单', merchant: 'merchant:payments:read', appScope: true },
         },
         {
           path: 'payments/:id',
@@ -45,19 +45,19 @@ const router = createRouter({
           path: 'refunds',
           name: 'refunds',
           component: () => import('../views/console/Refunds.vue'),
-          meta: { title: '退款记录', merchant: 'merchant:refunds:read' },
+          meta: { title: '退款记录', merchant: 'merchant:refunds:read', appScope: true },
         },
         {
           path: 'notifications',
           name: 'notifications',
           component: () => import('../views/console/Notifications.vue'),
-          meta: { title: '通知记录', merchant: 'merchant:notifications:read' },
+          meta: { title: '通知记录', merchant: 'merchant:notifications:read', appScope: true },
         },
         {
           path: 'app-push',
           name: 'app-push',
           component: () => import('../views/console/AppPush.vue'),
-          meta: { title: 'AppPush 监控', merchant: 'merchant:notifications:read' },
+          meta: { title: 'AppPush 监控', merchant: 'merchant:notifications:read', appScope: true },
         },
         {
           path: 'apps',

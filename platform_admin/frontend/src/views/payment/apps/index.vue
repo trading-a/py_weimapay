@@ -3,7 +3,10 @@
     <div class="page-header"><div><h2>应用概览（只读）</h2><p>跨商户查看应用接入方式、渠道和费率；不显示密钥，也不能修改应用。</p></div></div>
     <el-alert type="info" :closable="false" show-icon title="应用的新增、配置和密钥轮换由对应商户在独立商户工作台完成。平台管理员不设置商户成员身份。" style="margin-bottom: 14px" />
     <div class="search-panel">
-      <el-input v-model="q" clearable placeholder="应用名称 / 接入号" style="width: 240px" @keyup.enter="search" />
+      <el-input v-model="q" clearable placeholder="应用名称 / 公开 ID / 接入号" style="width: 260px" @keyup.enter="search" />
+      <el-select v-model="merchantId" clearable filterable placeholder="全部商户" style="width: 190px" @change="search">
+        <el-option v-for="merchant in merchants" :key="merchant.id" :label="merchant.name" :value="merchant.id" />
+      </el-select>
       <el-button type="primary" @click="search">查询</el-button>
     </div>
     <div class="table-panel">
@@ -17,6 +20,7 @@
         <el-table-column label="费率 / 有效期" width="140"><template #default="{ row }">{{ (row.fee_bps / 100).toFixed(2) }}%<div class="sub">{{ row.legacy_timeout_minutes }} 分钟</div></template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.status === 'active' ? 'success' : 'info'">{{ row.status === 'active' ? '已启用' : '已停用' }}</el-tag></template></el-table-column>
         <el-table-column label="更新时间" width="175"><template #default="{ row }">{{ dateTime(row.updated_at) }}</template></el-table-column>
+        <el-table-column label="经营数据" width="120" fixed="right"><template #default="{ row }"><router-link :to="{ path: '/payment/payments', query: { merchant_id: String(row.merchant_id), app: row.public_id } }" style="color: #287052">查看该应用</router-link></template></el-table-column>
       </el-table>
     </div>
   </div>
@@ -30,6 +34,8 @@ import { channelLabel, dateTime } from '@/utils/payment'
 
 const rows = ref<any[]>([])
 const q = ref('')
+const merchantId = ref<number | undefined>(undefined)
+const merchants = ref<any[]>([])
 const loading = ref(false)
 function channelsOf(row: any) {
   const codes = row.allowed_channels?.length ? row.allowed_channels : row.available_channels.filter((c: any) => c.enabled).map((c: any) => c.code)
@@ -38,15 +44,17 @@ function channelsOf(row: any) {
 async function load() {
   loading.value = true
   try {
-    const res = await http.get<any>('/payment-admin/apps', { params: { page_size: 100 } })
-    rows.value = res.items.filter((row: any) => !q.value || `${row.name} ${row.legacy_mid || ''}`.toLowerCase().includes(q.value.toLowerCase()))
+    const res = await http.get<any>('/payment-admin/apps', { params: { page_size: 100, q: q.value.trim() || undefined, merchant_id: merchantId.value || undefined } })
+    rows.value = res.items
   } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
 }
 function search() { load() }
-onMounted(load)
+onMounted(async () => {
+  try { merchants.value = (await http.get<any>('/payment-admin/merchants', { params: { page_size: 100 } })).items || [] } catch { /* optional */ }
+  await load()
+})
 </script>
 
 <style scoped>
 .sub { font-size: 11px; color: #939c96; margin-top: 3px; }
 </style>
-

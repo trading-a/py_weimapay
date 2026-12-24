@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.crypto import new_token
 from app.core.errors import bad_request, not_found
 from app.core.timeutil import iso_utc
-from app.models import ChannelAccount, Merchant, QrCode
+from app.models import ChannelAccount, Merchant, MerchantApp, QrCode
 from app.services.ocr_client import recognize_image
 
 ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
@@ -70,6 +70,7 @@ def create_qrcode(
     db: Session,
     *,
     merchant_id: int,
+    app_id: int,
     name: str,
     channel: str,
     amount_mode: str,
@@ -83,6 +84,11 @@ def create_qrcode(
     merchant = db.get(Merchant, merchant_id)
     if merchant is None:
         raise not_found("商户不存在")
+    app = db.get(MerchantApp, app_id)
+    if app is None or app.merchant_id != merchant_id:
+        raise bad_request("所属应用不存在")
+    if app.status != "active":
+        raise bad_request("所属应用已停用")
     name = (name or "").strip()
     if not name or len(name) > 100:
         raise bad_request("二维码名称不能为空且不能超过 100 个字符")
@@ -98,6 +104,7 @@ def create_qrcode(
     qr = QrCode(
         public_id=new_token("qr_", 12),
         merchant_id=merchant_id,
+        app_id=app_id,
         name=name,
         channel=channel,
         amount_mode=amount_mode,
@@ -181,12 +188,19 @@ def recognize_qrcode(db: Session, qr: QrCode) -> dict:
     return result
 
 
-def serialize_qrcode(qr: QrCode, merchant_name: str = "") -> dict:
+def serialize_qrcode(
+    qr: QrCode,
+    merchant_name: str = "",
+    app: MerchantApp | None = None,
+) -> dict:
+    app_name = app.name if app is not None else "未知应用"
     return {
         "id": qr.id,
         "qr_id": qr.public_id,
         "merchant_id": qr.merchant_id,
         "merchant_name": merchant_name,
+        "app_public_id": app.public_id if app is not None else None,
+        "app_name": app_name,
         "name": qr.name,
         "channel": qr.channel,
         "amount_mode": qr.amount_mode,
@@ -203,4 +217,3 @@ def serialize_qrcode(qr: QrCode, merchant_name: str = "") -> dict:
         "created_at": iso_utc(qr.created_at),
         "updated_at": iso_utc(qr.updated_at),
     }
-

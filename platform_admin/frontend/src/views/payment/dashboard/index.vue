@@ -73,6 +73,9 @@
                 <div class="sub">{{ row.merchant_name }} · {{ row.merchant_order_no }}</div>
               </template>
             </el-table-column>
+            <el-table-column label="应用" min-width="125">
+              <template #default="{ row }"><router-link :to="{ path: '/payment/statistics', query: { merchant_id: String(row.merchant_id), app: row.app_public_id } }" style="color:#287052">{{ row.app_name }}</router-link></template>
+            </el-table-column>
             <el-table-column label="金额" width="95" align="right">
               <template #default="{ row }">{{ money(row.amount) }}</template>
             </el-table-column>
@@ -151,4 +154,3 @@ onMounted(load)
 .quick-links a:hover { background: #e5efe6; }
 @media (max-width: 1050px) { .stat-grid { grid-template-columns: repeat(2, 1fr); } .dash-grid { grid-template-columns: 1fr; } }
 </style>
-

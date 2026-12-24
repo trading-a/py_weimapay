@@ -10,11 +10,23 @@ if str(BACKEND_DIR) not in os.sys.path:
 os.environ["ADMIN_DATABASE__URL"] = "sqlite:///./data/platform_admin_split_test.db"
 os.environ["ADMIN_DATABASE__TABLE_PREFIX"] = "pa_"
 os.environ["WM_ENV"] = "test"
-os.environ["WM_DATABASE_URL"] = "sqlite:///./data/payment_business_split_test.db"
+_test_business_url = os.environ.get("WM_TEST_DATABASE_URL")
+if _test_business_url:
+    if (
+        not _test_business_url.startswith("sqlite")
+        and not _test_business_url.split("?", 1)[0].endswith("_test")
+    ):
+        raise RuntimeError("集成测试业务数据库名必须以 _test 结尾")
+    os.environ["WM_DATABASE_URL"] = _test_business_url
+else:
+    os.environ["WM_DATABASE_URL"] = "sqlite:///./data/payment_business_split_test.db"
 os.environ["WM_PASSWORD_ROUNDS"] = "4"
 os.environ.setdefault("WM_ALLOW_PRIVATE_CALLBACKS", "true")
 
-for _name in ("platform_admin_split_test.db", "payment_business_split_test.db"):
+_database_files = ["platform_admin_split_test.db"]
+if not _test_business_url:
+    _database_files.append("payment_business_split_test.db")
+for _name in _database_files:
     for _suffix in ("", "-wal", "-shm"):
         _file = BACKEND_DIR / "data" / (_name + _suffix)
         if _file.exists():

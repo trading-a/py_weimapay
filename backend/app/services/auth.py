@@ -305,7 +305,9 @@ def add_audit(
     *,
     action: str,
     actor_user_id: int | None,
+    actor_type: str = "merchant_user",
     merchant_id: int | None = None,
+    app_id: int | None = None,
     target_type: str = "",
     target_id: str = "",
     detail: str = "",
@@ -314,7 +316,9 @@ def add_audit(
     db.add(
         AuditLog(
             actor_user_id=actor_user_id,
+            actor_type=actor_type,
             merchant_id=merchant_id,
+            app_id=app_id,
             action=action,
             target_type=target_type,
             target_id=str(target_id),

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
 import { useAuthStore } from '../../stores/auth'
+import { useScopedLoader } from '../../composables/useScopedLoader'
 import { channelName, dt, merchantStatus, money, paymentStatus, statusClass } from '../../utils/format'
 
 const auth = useAuthStore()
@@ -25,7 +26,7 @@ const averageTicket = computed(() => {
 
 async function load() {
   loading.value = true
-  try { data.value = await http.get('/console/summary') } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
+  try { data.value = await http.get('/console/summary', { params: scope.scopeParams }) } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
 }
 
 async function createMerchant() {
@@ -42,7 +43,7 @@ async function createMerchant() {
   } catch (e) { ElMessage.error((e as Error).message) } finally { creating.value = false }
 }
 
-onMounted(load)
+const scope = useScopedLoader(load)
 </script>
 
 <template>
@@ -89,7 +90,7 @@ onMounted(load)
         <div>
           <span class="eyebrow">Business at a glance</span>
           <h1>你好，{{ auth.displayName }}。</h1>
-          <p>{{ merchant?.name }} 过去 14 天的收款表现。数据按 {{ data.range.timezone }} 自然日汇总，金额为实际发生的支付与退款。</p>
+          <p>{{ merchant?.name }} · {{ scope.scopeLabel }}，过去 14 天的收款表现。数据按 {{ data.range.timezone }} 自然日汇总，金额为实际发生的支付与退款。</p>
         </div>
         <div class="actions">
           <button class="btn btn-ghost btn-sm" @click="showCreate = true">＋ 新建商户</button>

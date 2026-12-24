@@ -9,9 +9,9 @@ from sqlalchemy import select
 from app.core.db import SessionLocal
 from app.core.timeutil import now_utc
 from app.management.main import app as management_app
-from app.models import MerchantMember, QrCode, User
+from app.models import AuditLog, MerchantApp, MerchantMember, QrCode, User
 from app.services.auth import hash_password
-from app.services.control import create_merchant
+from app.services.control import create_app, create_merchant
 from conftest import login
 
 
@@ -49,6 +49,7 @@ def test_owner_uploads_edits_and_deletes_qrcode(management, data, monkeypatch):
         files={"file": ("store-qr.png", png, "image/png")},
         data={
             "name": "前台门店收款码",
+            "app_public_id": data["app_public_id"],
             "channel": "wechat_qr",
             "amount_mode": "any",
             "content": "",
@@ -145,7 +146,7 @@ def test_qrcode_permissions_image_validation_and_ocr_outage(management, data, mo
         "/api/console/qrcodes",
         headers=_headers(owner),
         files={"file": ("not-image.png", b"this is not an image", "image/png")},
-        data={"name": "坏图片", "channel": "wechat_qr", "amount_mode": "any"},
+        data={"name": "坏图片", "channel": "wechat_qr", "amount_mode": "any", "app_public_id": data["app_public_id"]},
     )
     assert bad.status_code == 400
     no_csrf = management.post(
@@ -158,7 +159,7 @@ def test_qrcode_permissions_image_validation_and_ocr_outage(management, data, mo
         "/api/console/qrcodes",
         headers=_headers(owner),
         files={"file": ("qr.png", _qr_png(), "image/png")},
-        data={"name": "OCR不可用的码", "channel": "wechat_qr", "amount_mode": "any"},
+        data={"name": "OCR不可用的码", "channel": "wechat_qr", "amount_mode": "any", "app_public_id": data["app_public_id"]},
     )
     assert created.status_code == 200, created.text
     assert created.json()["qrcode"]["decoded_text"] == ""
@@ -187,7 +188,7 @@ def test_qrcode_permissions_image_validation_and_ocr_outage(management, data, mo
             "/api/console/qrcodes",
             headers=_headers(viewer_me),
             files={"file": ("qr.png", _qr_png(), "image/png")},
-            data={"name": "越权", "channel": "wechat_qr", "amount_mode": "any"},
+            data={"name": "越权", "channel": "wechat_qr", "amount_mode": "any", "app_public_id": data["app_public_id"]},
         )
         assert denied.status_code == 403
 
@@ -214,3 +215,149 @@ def test_qrcode_permissions_image_validation_and_ocr_outage(management, data, mo
         assert other_client.get(f"/api/console/qrcodes/{qr_id}/image").status_code == 404
         assert other_client.delete(f"/api/console/qrcodes/{qr_id}", headers=_headers(other_me)).status_code == 404
 
+
+def test_qrcode_app_ownership_filtering_and_audit(management, data, monkeypatch):
+    monkeypatch.setattr(
+        "app.services.qrcodes.recognize_image",
+        lambda *_args, **_kwargs: {
+            "available": True,
+            "recognized": True,
+            "decoded_text": "wxp://ownership-test",
+            "ocr_text": "",
+            "lines": [],
+            "warning": "",
+        },
+    )
+    db = SessionLocal()
+    try:
+        second_app, _ = create_app(
+            db,
+            data["merchant_id"],
+            {"name": "二维码二号应用", "allowed_channels": ["wechat_qr"]},
+        )
+        other_user = User(
+            email="other-owner-qr@test.local",
+            password_hash=hash_password("OtherQr@123456"),
+            display_name="其他二维码商户",
+            status="active",
+        )
+        db.add(other_user)
+        db.flush()
+        other_merchant, _ = create_merchant(
+            db, name="其他二维码商户", owner_user_id=other_user.id
+        )
+        other_merchant.status = "active"
+        other_app, _ = create_app(
+            db,
+            other_merchant.id,
+            {"name": "其他二维码应用", "allowed_channels": ["wechat_qr"]},
+        )
+        db.commit()
+        second_db_id = second_app.id
+        second_public = second_app.public_id
+        other_public = other_app.public_id
+    finally:
+        db.close()
+
+    me = login(management, data["merchant_email"], data["merchant_password"])
+
+    def create(name: str, app_public_id: str):
+        payload = {
+            "name": name,
+            "channel": "wechat_qr",
+            "amount_mode": "any",
+            "app_public_id": app_public_id,
+        }
+        return management.post(
+            "/api/console/qrcodes",
+            headers=_headers(me),
+            files={"file": ("qr.png", _qr_png(), "image/png")},
+            data=payload,
+        )
+
+    first = create("一号应用专属码", data["app_public_id"])
+    assert first.status_code == 200, first.text
+    second = create("二号应用专属码", second_public)
+    assert second.status_code == 200, second.text
+    assert second.json()["qrcode"]["app_public_id"] == second_public
+    assert second.json()["qrcode"]["app_name"] == "二维码二号应用"
+    assert first.json()["qrcode"]["app_public_id"] == data["app_public_id"]
+    missing = management.post(
+        "/api/console/qrcodes",
+        headers=_headers(me),
+        files={"file": ("qr.png", _qr_png(), "image/png")},
+        data={"name": "缺少归属", "channel": "wechat_qr", "amount_mode": "any"},
+    )
+    assert missing.status_code == 400
+    assert "所属应用" in (missing.json().get("message") or missing.json().get("detail", ""))
+
+    scoped = management.get(
+        "/api/console/qrcodes", params={"app_public_id": second_public}
+    ).json()
+    assert scoped["summary"]["total"] == 1
+    assert [item["name"] for item in scoped["items"]] == ["二号应用专属码"]
+    all_items = management.get("/api/console/qrcodes").json()
+    assert all_items["summary"]["total"] == 2
+    assert {item["app_public_id"] for item in all_items["items"]} == {
+        data["app_public_id"],
+        second_public,
+    }
+
+    second_id = second.json()["qrcode"]["id"]
+    moved = management.patch(
+        f"/api/console/qrcodes/{second_id}",
+        headers=_headers(me),
+        json={"app_public_id": data["app_public_id"]},
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["qrcode"]["app_public_id"] == data["app_public_id"]
+    assert moved.json()["qrcode"]["app_name"] == "测试主应用"
+    with SessionLocal() as db:
+        audit = db.scalar(
+            select(AuditLog)
+            .where(AuditLog.action == "qrcode.update")
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit is not None
+        assert audit.app_id == data["app_id"]
+        assert "二维码二号应用 -> 测试主应用" in audit.detail
+    assert management.get(
+        "/api/console/qrcodes", params={"app_public_id": second_public}
+    ).json()["items"] == []
+    assert management.get(
+        "/api/console/qrcodes", params={"app_public_id": data["app_public_id"]}
+    ).json()["summary"]["total"] == 2
+
+    # 跨商户应用不能成为二维码归属。
+    denied = create("越权归属", other_public)
+    assert denied.status_code == 404
+
+    cleared = management.patch(
+        f"/api/console/qrcodes/{second_id}",
+        headers=_headers(me),
+        json={"app_public_id": None},
+    )
+    assert cleared.status_code == 400
+
+    with SessionLocal() as db:
+        second_app = db.get(MerchantApp, second_db_id)
+        second_app.status = "disabled"
+        db.commit()
+    disabled_target = create("停用应用新增", second_public)
+    assert disabled_target.status_code == 400
+    disabled_move = management.patch(
+        f"/api/console/qrcodes/{second_id}",
+        headers=_headers(me),
+        json={"app_public_id": second_public},
+    )
+    assert disabled_move.status_code == 400
+    with SessionLocal() as db:
+        disabled_app = db.get(MerchantApp, second_db_id)
+        disabled_app.status = "active"
+        db.commit()
+    cross_move = management.patch(
+        f"/api/console/qrcodes/{second_id}",
+        headers=_headers(me),
+        json={"app_public_id": other_public},
+    )
+    assert cross_move.status_code == 404

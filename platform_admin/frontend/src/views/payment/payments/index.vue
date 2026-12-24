@@ -11,6 +11,16 @@
       </el-select>
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width: 240px" />
       <el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button>
+      <BusinessScopeFilter
+        :merchants="scope.merchants.value"
+        :apps="scope.apps.value"
+        :merchant-id="scope.merchantId.value"
+        :app-public-id="scope.appPublicId.value"
+        :has-scope="scope.hasScope.value"
+        @merchant-change="scope.changeMerchant"
+        @app-change="scope.changeApp"
+        @clear="scope.clearScope"
+      />
     </div>
     <div class="table-panel">
       <div class="toolbar"><span class="muted">共 {{ total }} 笔</span></div>
@@ -81,7 +91,7 @@
     </el-drawer>
 
     <el-dialog v-model="refund.visible" title="平台发起退款" width="440px">
-      <el-alert type="warning" :closable="false" title="平台发起退款会以平台管理员身份记入业务审计，请确认金额和原因。" style="margin-bottom: 12px" />
+      <el-alert type="warning" :closable="false" :title="`退款对象：${detail.data?.merchant_name} / ${detail.data?.app_name}。平台发起退款会以平台管理员身份记入业务审计，请确认金额和原因。`" style="margin-bottom: 12px" />
       <el-form label-position="top">
         <el-form-item label="退款金额（元）"><el-input v-model="refund.amount" placeholder="0.00" /></el-form-item>
         <el-form-item label="退款原因"><el-input v-model="refund.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
@@ -92,9 +102,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { http } from '@/api/request'
+import BusinessScopeFilter from '@/components/BusinessScopeFilter.vue'
+import { useBusinessScope } from '@/composables/useBusinessScope'
 import { channelLabel, dateTime, money, notifyStatus, paymentStatus, refundStatus, tagType } from '@/utils/payment'
 
 const rows = ref<any[]>([])
@@ -114,6 +126,7 @@ async function load() {
       params: {
         page: page.value, page_size: pageSize, q: filters.q || undefined, status: filters.status || undefined,
         channel: filters.channel || undefined, date_from: dates.value?.[0], date_to: dates.value?.[1],
+        ...scope.scopeParams.value,
       },
     })
     rows.value = res.items
@@ -146,7 +159,7 @@ async function submitRefund() {
     await openDetail(detail.data)
   } catch (e) { ElMessage.error((e as Error).message) } finally { refund.saving = false }
 }
-onMounted(load)
+const scope = useBusinessScope(load)
 </script>
 
 <style scoped>
@@ -154,4 +167,3 @@ onMounted(load)
 .detail h4 { margin: 24px 0 10px; color: #334b3e; }
 .detail-actions { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
 </style>
-

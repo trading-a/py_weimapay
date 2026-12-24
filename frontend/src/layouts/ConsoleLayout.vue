@@ -7,10 +7,13 @@ import {
   RefreshLeft, Setting, Shop, SwitchButton, Tickets, User, Picture, TrendCharts, Reading, OfficeBuilding, Download,
 } from '@element-plus/icons-vue'
 import BrandMark from '../components/BrandMark.vue'
+import AppScopePicker from '../components/AppScopePicker.vue'
 import { useAuthStore } from '../stores/auth'
+import { useAppScopeStore } from '../stores/appScope'
 import http from '../api/http'
 
 const auth = useAuthStore()
+const appScope = useAppScopeStore()
 const route = useRoute()
 const router = useRouter()
 const sidebarOpen = ref(false)
@@ -63,6 +66,7 @@ function isActive(path: string): boolean {
 async function switchContext(kind: string, merchantId?: number) {
   if (kind === 'merchant' && auth.merchant?.id === merchantId) return
   try {
+    appScope.reset()
     await auth.switchScope(kind, merchantId)
     window.location.assign('/console')
   } catch (e) { ElMessage.error((e as Error).message) }
@@ -78,6 +82,7 @@ function workspaceCommand(command: any) {
 }
 
 async function logout() {
+  appScope.reset()
   await auth.logout()
   router.push('/login')
 }
@@ -161,7 +166,7 @@ onMounted(async () => {
 
     <div class="main-wrap">
       <header class="topbar">
-        <div class="top-left"><button class="icon-btn mobile-menu" @click="sidebarOpen = true"><Fold /></button><div><span class="top-eyebrow">{{ auth.me?.platform_admin_entry && !hasMerchant ? 'PLATFORM ADMIN' : 'MERCHANT WORKSPACE' }}</span><h2>{{ pageTitle }}</h2></div></div>
+        <div class="top-left"><button class="icon-btn mobile-menu" @click="sidebarOpen = true"><Fold /></button><div><span class="top-eyebrow">{{ auth.me?.platform_admin_entry && !hasMerchant ? 'PLATFORM ADMIN' : 'MERCHANT WORKSPACE' }}</span><h2>{{ pageTitle }}</h2></div><AppScopePicker v-if="route.meta.appScope && hasMerchant" /></div>
         <div class="top-right">
           <a href="/docs" target="_blank" rel="noopener" class="top-link">接口文档</a>
           <a href="/downloads" target="_blank" rel="noopener" class="top-link">下载中心</a>

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
+import { useScopedLoader } from '../../composables/useScopedLoader'
 import { channelName, money, paymentStatus, statusClass } from '../../utils/format'
 
 const data = ref<any>(null)
@@ -23,7 +24,7 @@ const chartSummary = computed(() => {
 async function load() {
   loading.value = true
   try {
-    const params: any = { days: filters.days }
+    const params: any = { days: filters.days, ...scope.scopeParams }
     if (filters.channel) params.channel = filters.channel
     data.value = await http.get('/console/statistics', { params })
   } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
@@ -31,12 +32,13 @@ async function load() {
 function setDays(value: number) { filters.days = value; load() }
 function resetFilters() { filters.channel = ''; filters.days = 30; load() }
 
+const scope = useScopedLoader(load)
+
 onMounted(async () => {
   try {
     const res = await http.get('/console/channels') as any
     channels.value = res.items
   } catch { /* filters are optional */ }
-  await load()
 })
 </script>
 
@@ -56,6 +58,7 @@ onMounted(async () => {
         <option v-for="c in channels" :key="c.code" :value="c.code">{{ c.display_name }}</option>
       </select>
       <button v-if="filters.channel || filters.days !== 30" class="btn btn-quiet btn-sm" @click="resetFilters">重置筛选</button>
+      <span class="scope-note">范围：{{ scope.scopeLabel }}</span>
       <span class="bar-spacer"></span>
       <span class="range-label">{{ data?.range?.from }} — {{ data?.range?.to }} · 最近 {{ filters.days }} 天</span>
     </div>

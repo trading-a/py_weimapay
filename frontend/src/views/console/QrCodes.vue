@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../../api/http'
+import { useScopedLoader } from '../../composables/useScopedLoader'
 import { useAuthStore } from '../../stores/auth'
 import { channelName, dt, money } from '../../utils/format'
 
@@ -13,6 +14,7 @@ const loading = ref(false)
 const filters = reactive({ q: '', channel: '', status: '' })
 const dialogOpen = ref(false)
 const editingId = ref<number | null>(null)
+const editingOwner = ref('')
 const saving = ref(false)
 const busyId = ref<number | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -21,14 +23,14 @@ const previewUrl = ref('')
 const canManage = computed(() => auth.can('merchant:qrcodes:manage'))
 const defaults = () => ({
   merchant_id: '', name: '', channel: 'wechat_qr', amount_mode: 'any',
-  fixed_amount_yuan: '', content: '', remark: '',
+  fixed_amount_yuan: '', content: '', remark: '', app_owner: '',
 })
 const form = reactive(defaults())
 
 async function load() {
   loading.value = true
   try {
-    const params: any = {}
+    const params: any = { ...scope.scopeParams }
     if (filters.q.trim()) params.q = filters.q.trim()
     if (filters.channel) params.channel = filters.channel
     if (filters.status) params.status = filters.status
@@ -62,8 +64,10 @@ function onFileChange(event: Event) {
 }
 function openCreate() {
   Object.assign(form, defaults())
+  form.app_owner = scope.selectedPublicId || ''
   form.merchant_id = String(auth.merchant?.id || '')
   editingId.value = null
+  editingOwner.value = ''
   selectedFile.value = null
   clearPreview()
   if (fileInput.value) fileInput.value.value = ''
@@ -75,8 +79,10 @@ function openEdit(item: any) {
     name: item.name, channel: item.channel, amount_mode: item.amount_mode,
     fixed_amount_yuan: item.fixed_amount ? (item.fixed_amount / 100).toFixed(2) : '',
     content: item.content || '', remark: item.remark || '',
+    app_owner: item.app_public_id || '',
   })
   editingId.value = item.id
+  editingOwner.value = item.app_public_id || ''
   selectedFile.value = null
   clearPreview()
   if (fileInput.value) fileInput.value.value = ''
@@ -84,6 +90,7 @@ function openEdit(item: any) {
 }
 function validate(): boolean {
   if (!form.name.trim()) { ElMessage.warning('请填写二维码名称'); return false }
+  if (!form.app_owner) { ElMessage.warning('请选择所属应用'); return false }
   if (!editingId.value && !selectedFile.value) { ElMessage.warning('请选择二维码图片'); return false }
   if (form.amount_mode === 'fixed') {
     const n = Number(form.fixed_amount_yuan)
@@ -104,6 +111,7 @@ async function save() {
       fd.append('fixed_amount_yuan', form.amount_mode === 'fixed' ? form.fixed_amount_yuan : '')
       fd.append('content', form.content.trim())
       fd.append('remark', form.remark.trim())
+      fd.append('app_public_id', form.app_owner)
       const res = await http.post('/console/qrcodes', fd) as any
       dialogOpen.value = false
       if (res.recognition?.warning) ElMessage.warning(res.recognition.warning)
@@ -112,8 +120,14 @@ async function save() {
       const payload: any = {
         name: form.name.trim(), channel: form.channel, amount_mode: form.amount_mode,
         content: form.content.trim(), remark: form.remark.trim(),
+        app_public_id: form.app_owner,
       }
       if (form.amount_mode === 'fixed') payload.fixed_amount = Math.round(Number(form.fixed_amount_yuan) * 100)
+      if (form.app_owner !== editingOwner.value) {
+        const oldName = scope.apps.find((app) => app.public_id === editingOwner.value)?.name || '原应用'
+        const newName = scope.apps.find((app) => app.public_id === form.app_owner)?.name || '新应用'
+        await ElMessageBox.confirm(`确定将二维码“${form.name.trim()}”从“${oldName}”转移到“${newName}”吗？`, '确认修改归属', { type: 'warning', confirmButtonText: '确认转移', cancelButtonText: '取消' })
+      }
       await http.patch(`/console/qrcodes/${editingId.value}`, payload)
       let recognition: any = null
       if (selectedFile.value) {
@@ -126,7 +140,7 @@ async function save() {
       else ElMessage.success(selectedFile.value ? '二维码与识别结果已更新' : '二维码信息已保存')
     }
     await load()
-  } catch (e) { ElMessage.error((e as Error).message) } finally { saving.value = false }
+  } catch (e: any) { if (e !== 'cancel' && e !== 'close') ElMessage.error(e?.message || '保存失败') } finally { saving.value = false }
 }
 async function recognize(item: any) {
   busyId.value = item.id
@@ -150,13 +164,14 @@ async function remove(item: any) {
     await load()
   } catch (e: any) { if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '删除失败') }
 }
+const scope = useScopedLoader(load)
+
 onMounted(async () => {
   try {
     const ch = await http.get('/console/channels') as any
     channels.value = ch.items
     if (channels.value.length && !form.channel) form.channel = channels.value[0].code
   } catch { /* optional */ }
-  await load()
 })
 onBeforeUnmount(clearPreview)
 </script>
@@ -164,8 +179,8 @@ onBeforeUnmount(clearPreview)
 <template>
   <div class="qr-page">
     <div class="page-head">
-      <div><span class="eyebrow">QR asset library</span><h1>二维码管理</h1><p>集中维护商户的收款二维码图片、金额类型和识别内容。支持通过旧平台迁移的 CnOCR 提取文字，并补充二维码内容解析。</p></div>
-      <div class="actions"><button v-if="canManage" class="btn btn-primary btn-sm" @click="openCreate">＋ 新增二维码</button></div>
+      <div><span class="eyebrow">QR asset library</span><h1>二维码管理</h1><p>当前范围：{{ scope.scopeLabel }}。每张二维码只属于一个应用，集中维护图片、金额类型和识别内容。</p></div>
+      <div class="actions"><button v-if="canManage" class="btn btn-primary btn-sm" :disabled="scope.selectedApp?.status === 'disabled'" :title="scope.selectedApp?.status === 'disabled' ? '停用应用不能新增二维码' : ''" @click="openCreate">＋ 新增二维码</button></div>
     </div>
     <div class="callout info" style="margin-bottom:16px"><span>i</span><div>二维码作为展示与运营资产管理。识别结果和 OCR 文字只供核对，<strong>平台不会用截图 OCR 或二维码内容自动确认到账</strong>；支付状态仍以正式渠道验签结果或查询为准。</div></div>
     <div class="qr-summary">
@@ -193,6 +208,7 @@ onBeforeUnmount(clearPreview)
           </div>
           <div class="qr-body">
             <div class="qr-title-row"><h3>{{ qr.name }}</h3><span class="qr-channel" :class="qr.channel">{{ channelName(qr.channel) }}</span></div>
+            <div class="qr-owner">归属 {{ qr.app_name }}</div>
             <div class="qr-meta"><span>{{ qr.amount_mode === 'fixed' ? `固定 ${money(qr.fixed_amount)}` : '不限金额' }}</span><span>更新 {{ dt(qr.updated_at) }}</span></div>
             <div class="qr-content">
               <template v-if="qr.content"><small>二维码内容</small><code :title="qr.content">{{ qr.content }}</code></template>
@@ -208,7 +224,7 @@ onBeforeUnmount(clearPreview)
             </div>
           </div>
         </article>
-        <div v-if="!loading && !items.length" class="empty qr-empty"><strong>还没有二维码</strong>上传一个收款二维码图片，系统会自动解析二维码内容并尝试 OCR；识别服务不可用时也可手动填写。</div>
+        <div v-if="!loading && !items.length" class="empty qr-empty"><strong>还没有二维码</strong>当前范围“{{ scope.scopeLabel }}”内没有匹配的二维码。上传图片后自动解析内容并尝试 OCR。</div>
       </div>
     </section>
 
@@ -231,6 +247,7 @@ onBeforeUnmount(clearPreview)
           </div>
         </div>
         <div class="field"><label>二维码名称 *</label><input v-model="form.name" class="field-input" maxlength="100" placeholder="例如：门店微信收款码" /></div>
+        <div class="field"><label>所属应用 *</label><select v-model="form.app_owner" class="field-select" :disabled="!editingId && Boolean(scope.selectedPublicId)"><option value="" disabled>请选择所属应用</option><option v-for="app in scope.apps" :key="app.public_id" :value="app.public_id" :disabled="app.status === 'disabled' && (!editingId || app.public_id !== editingOwner)">{{ app.name }}{{ app.status === 'disabled' ? '（已停用）' : '' }}</option></select><div class="hint">每张二维码只归属一个应用；修改归属会记录审计。</div></div>
         <div class="field"><label>支付渠道</label><select v-model="form.channel" class="field-select"><option v-for="c in channels" :key="c.code" :value="c.code">{{ c.display_name }}</option></select></div>
         <div class="field"><label>金额类型</label><select v-model="form.amount_mode" class="field-select"><option value="any">不限金额</option><option value="fixed">固定金额</option></select></div>
         <div class="field" v-if="form.amount_mode === 'fixed'"><label>固定金额（元）</label><input v-model="form.fixed_amount_yuan" class="field-input" inputmode="decimal" placeholder="0.00" /></div>
@@ -258,6 +275,7 @@ onBeforeUnmount(clearPreview)
 .qr-title-row { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
 .qr-title-row h3 { margin:0; font-family:var(--serif); font-size:19px; line-height:1.4; font-weight:600; letter-spacing:-.02em; }
 .qr-channel { flex:0 0 auto; background:#e6efe8; color:#226048; font-size:10px; font-weight:650; padding:4px 7px; border-radius:5px; }.qr-channel.alipay_qr { background:#e6eef6; color:#2b5e88; }
+.qr-owner { display:inline-flex; align-self:flex-start; margin-top:7px; padding:3px 7px; border-radius:5px; background:#edf3ec; color:#3f6a52; font-size:10px; font-weight:600; }
 .qr-merchant { color:#7c867e; font-size:10px; margin-top:5px; }
 .qr-meta { display:flex; justify-content:space-between; gap:8px; color:var(--muted); font-size:10px; padding:12px 0 10px; margin-bottom:10px; border-bottom:1px solid #eceae0; }
 .qr-content small { display:block; font-size:9px; color:#8d978f; margin-bottom:4px; }

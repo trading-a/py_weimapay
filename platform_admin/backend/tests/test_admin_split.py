@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import io
+import uuid
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
+from PIL import Image
 
 from admin_framework.db.session import SessionLocal as AdminSession
 from admin_framework.models.menu import Menu
@@ -12,12 +15,26 @@ from app.core.db import SessionLocal
 from app.core.frontend_host import mount_spa_frontend
 from app.core.timeutil import now_utc
 from app.models import (
+    AppPublication,
     AppPushLog,
     AuditLog,
     BrowserSession,
+    Merchant,
+    MerchantApp,
     NotificationAttempt,
     NotificationJob,
+    Payment,
+    QrCode,
+    Refund,
     User,
+)
+from app.services.auth import hash_password as business_hash_password
+from app.services.control import create_app, create_merchant
+from app.services.payments import (
+    confirm_payment,
+    create_payment,
+    create_refund,
+    start_attempt,
 )
 
 
@@ -376,3 +393,438 @@ def test_payment_menu_seed_includes_merchant_users(env):
             select(Menu).where(Menu.permission == "payment:merchant_user:manage")
         )
         assert button is not None
+
+
+def _new_owner_and_merchant(db, label: str):
+    suffix = uuid.uuid4().hex[:8]
+    owner = User(
+        email=f"{label}-{suffix}@test.local",
+        password_hash=business_hash_password("Owner@123456"),
+        display_name=label,
+        status="active",
+    )
+    db.add(owner)
+    db.flush()
+    merchant, _ = create_merchant(db, name=f"{label}-{suffix}", owner_user_id=owner.id)
+    return owner, merchant
+
+
+def _platform_paid(db, app: MerchantApp, order_no: str, amount: int, notify_url: str = ""):
+    publication = db.get(AppPublication, app.id)
+    payment = create_payment(
+        db,
+        publication,
+        merchant_order_no=order_no,
+        amount=amount,
+        currency="CNY",
+        description="platform scope",
+        api_mode="v2",
+        channel="wechat_qr",
+        notify_url=notify_url,
+    )
+    attempt = start_attempt(db, payment, publication, channel_code="wechat_qr")
+    payment = confirm_payment(
+        db,
+        payment,
+        provider_transaction_id="platform-" + order_no,
+        amount=amount,
+        currency="CNY",
+        attempt_public_id=attempt.public_id,
+    )
+    db.commit()
+    return payment
+
+
+def test_platform_approval_creates_default_app_idempotently(admin_client, env):
+    with SessionLocal() as db:
+        _owner, merchant = _new_owner_and_merchant(db, "approve-default")
+        db.commit()
+        merchant_id = merchant.id
+
+    headers = _admin_login(admin_client)
+    approved = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{merchant_id}/approve",
+        headers=headers,
+        json={"reason": "自动创建默认应用测试"},
+    )
+    assert approved.status_code == 200, approved.text
+    data = approved.json()["data"]
+    assert data["status"] == "active"
+    assert data["default_app_created"] is True
+    assert "legacy" not in approved.text.lower()
+
+    with SessionLocal() as db:
+        apps = list(
+            db.scalars(
+                select(MerchantApp)
+                .where(MerchantApp.merchant_id == merchant_id)
+                .order_by(MerchantApp.id)
+            )
+        )
+        assert len(apps) == 1
+        default_app = apps[0]
+        assert default_app.name == "默认收款应用"
+        assert default_app.status == "active"
+        assert default_app.fee_bps == 38
+        assert default_app.legacy_mid and default_app.legacy_mid.isdigit()
+        assert default_app.legacy_key_enc and default_app.v2_secret_enc
+        assert db.get(AppPublication, default_app.id) is not None
+        audit = db.scalar(
+            select(AuditLog).where(
+                AuditLog.action == "app.create",
+                AuditLog.target_id == default_app.public_id,
+            )
+        )
+        assert audit is not None
+        assert audit.actor_type == "platform_admin"
+        assert audit.app_id == default_app.id
+        default_id, default_public = default_app.id, default_app.public_id
+
+    repeated = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{merchant_id}/approve",
+        headers=headers,
+        json={"reason": "重复通过"},
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["data"]["default_app_created"] is False
+    with SessionLocal() as db:
+        assert (
+            db.scalar(
+                select(func.count(MerchantApp.id)).where(
+                    MerchantApp.merchant_id == merchant_id
+                )
+            )
+            == 1
+        )
+        default_app = db.get(MerchantApp, default_id)
+        default_app.name = "商户已改名"
+        default_app.status = "disabled"
+        db.commit()
+
+    approved_again = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{merchant_id}/approve",
+        headers=headers,
+        json={"reason": "停用应用后再次启用商户"},
+    )
+    assert approved_again.status_code == 200, approved_again.text
+    assert approved_again.json()["data"]["default_app_created"] is False
+
+    audit_list = admin_client.get(
+        "/api/v1/payment-admin/audit",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": default_public},
+    )
+    assert audit_list.status_code == 200, audit_list.text
+    assert any(
+        item["action"] == "app.create" and item["app_id"] == default_id
+        for item in audit_list.json()["data"]["items"]
+    )
+
+    # A merchant-created app before approval is enough; approval must not add another.
+    with SessionLocal() as db:
+        _owner2, preexisting = _new_owner_and_merchant(db, "approve-existing")
+        pre_app, _ = create_app(
+            db,
+            preexisting.id,
+            {"name": "审核前自行创建", "allowed_channels": ["wechat_qr"]},
+        )
+        db.commit()
+        pre_id, pre_public = preexisting.id, pre_app.public_id
+    result = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{pre_id}/approve",
+        headers=headers,
+        json={"reason": "已有应用"},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["data"]["default_app_created"] is False
+    with SessionLocal() as db:
+        apps = list(
+            db.scalars(
+                select(MerchantApp).where(MerchantApp.merchant_id == pre_id)
+            )
+        )
+        assert [app.public_id for app in apps] == [pre_public]
+
+
+def test_platform_business_scope_filters_lists_and_summaries(admin_client, env):
+    with SessionLocal() as db:
+        _owner, merchant = _new_owner_and_merchant(db, "platform-scope")
+        merchant.status = "active"
+        db.commit()
+        merchant_id = merchant.id
+        app1, _ = create_app(
+            db,
+            merchant_id,
+            {
+                "name": "平台范围应用一",
+                "allowed_channels": ["wechat_qr"],
+                "allowed_domains": "merchant.test",
+            },
+        )
+        app2, _ = create_app(
+            db,
+            merchant_id,
+            {
+                "name": "平台范围应用二",
+                "allowed_channels": ["wechat_qr"],
+                "allowed_domains": "merchant.test",
+            },
+        )
+        db.commit()
+        first = _platform_paid(
+            db, app1, "PLATFORM-SCOPE-1", 1000, "http://merchant.test/notify"
+        )
+        second = _platform_paid(
+            db, app2, "PLATFORM-SCOPE-2", 2000, "http://merchant.test/notify"
+        )
+        refund = create_refund(db, second, amount=300, reason="platform scope")
+        refund.status = "succeeded"
+        refund.completed_at = now_utc()
+        db.add_all(
+            [
+                AppPushLog(
+                    mid="platform-scope-app1",
+                    outcome="accepted",
+                    success=True,
+                    response_code=1,
+                    message="ok",
+                    merchant_id=merchant_id,
+                    app_id=app1.id,
+                    payment_id=first.id,
+                ),
+                AppPushLog(
+                    mid="platform-scope-app2",
+                    outcome="accepted",
+                    success=True,
+                    response_code=1,
+                    message="ok",
+                    merchant_id=merchant_id,
+                    app_id=app2.id,
+                    payment_id=second.id,
+                ),
+                AppPushLog(
+                    mid="platform-scope-unknown",
+                    outcome="signature_invalid",
+                    success=False,
+                    response_code=-1,
+                    message="bad sign",
+                    merchant_id=merchant_id,
+                ),
+                QrCode(
+                    public_id="qr_" + uuid.uuid4().hex[:12],
+                    merchant_id=merchant_id,
+                    app_id=app1.id,
+                    name="平台应用一专属码",
+                    channel="wechat_qr",
+                    amount_mode="any",
+                    content="",
+                    decoded_text="",
+                    ocr_text="",
+                    image_data=b"test",
+                    image_mime="image/png",
+                    image_size=4,
+                    image_sha256="a" * 64,
+                    status="active",
+                    remark="",
+                ),
+                QrCode(
+                    public_id="qr_" + uuid.uuid4().hex[:12],
+                    merchant_id=merchant_id,
+                    app_id=app2.id,
+                    name="平台应用二专属码",
+                    channel="wechat_qr",
+                    amount_mode="any",
+                    content="",
+                    decoded_text="",
+                    ocr_text="",
+                    image_data=b"test",
+                    image_mime="image/png",
+                    image_size=4,
+                    image_sha256="b" * 64,
+                    status="active",
+                    remark="",
+                ),
+            ]
+        )
+        db.commit()
+        app1_public, app2_public = app1.public_id, app2.public_id
+        app2_db_id = app2.id
+        app1_qr_id = db.scalar(
+            select(QrCode.id).where(
+                QrCode.merchant_id == merchant_id,
+                QrCode.name == "平台应用一专属码",
+            )
+        )
+        other_owner, other_merchant = _new_owner_and_merchant(db, "platform-other")
+        other_merchant.status = "active"
+        other_app, _ = create_app(
+            db,
+            other_merchant.id,
+            {"name": "平台其他商户应用", "allowed_channels": ["wechat_qr"]},
+        )
+        db.commit()
+        other_public = other_app.public_id
+
+    headers = _admin_login(admin_client)
+    base = "/api/v1/payment-admin"
+    options = admin_client.get(
+        f"{base}/app-options", headers=headers, params={"merchant_id": merchant_id}
+    )
+    assert options.status_code == 200, options.text
+    assert {item["public_id"] for item in options.json()["data"]} == {
+        app1_public,
+        app2_public,
+    }
+
+    all_stats = admin_client.get(
+        f"{base}/statistics", headers=headers, params={"merchant_id": merchant_id, "days": 30}
+    ).json()["data"]
+    assert all_stats["totals"]["paid_amount"] == 3000
+    scoped_stats = admin_client.get(
+        f"{base}/statistics",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public, "days": 30},
+    ).json()["data"]
+    assert scoped_stats["totals"]["paid_amount"] == 2000
+    assert scoped_stats["totals"]["refund_amount"] == 300
+    assert scoped_stats["totals"]["created_count"] == 1
+
+    payments = admin_client.get(
+        f"{base}/payments",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public},
+    ).json()["data"]
+    assert payments["total"] == 1
+    assert payments["items"][0]["merchant_order_no"] == "PLATFORM-SCOPE-2"
+
+    refunds = admin_client.get(
+        f"{base}/refunds",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public},
+    ).json()["data"]
+    assert refunds["total"] == 1
+    assert refunds["items"][0]["app_public_id"] == app2_public
+    assert refunds["items"][0]["app_name"] == "平台范围应用二"
+
+    notifications = admin_client.get(
+        f"{base}/notifications",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public},
+    ).json()["data"]
+    assert notifications["total"] >= 1
+    assert all(item["app_public_id"] == app2_public for item in notifications["items"])
+    notification_summary = admin_client.get(
+        f"{base}/notifications/summary",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public},
+    ).json()["data"]
+    assert notification_summary["total"] == notifications["total"]
+
+    pushes = admin_client.get(
+        f"{base}/app-push",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public},
+    ).json()["data"]
+    assert pushes["total"] == 1
+    assert pushes["items"][0]["mid"] == "platform-scope-app2"
+    push_summary = admin_client.get(
+        f"{base}/app-push/summary",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public},
+    ).json()["data"]
+    assert push_summary["total"] == 1
+    assert push_summary["accepted"] == 1
+
+    qrcodes = admin_client.get(
+        f"{base}/qrcodes",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app2_public},
+    ).json()["data"]
+    assert {item["name"] for item in qrcodes} == {"平台应用二专属码"}
+    assert qrcodes[0]["app_public_id"] == app2_public
+    assert qrcodes[0]["app_name"] == "平台范围应用二"
+    all_qrs = admin_client.get(
+        f"{base}/qrcodes", headers=headers, params={"merchant_id": merchant_id}
+    ).json()["data"]
+    assert {item["name"] for item in all_qrs} == {"平台应用一专属码", "平台应用二专属码"}
+    app1_qrs = admin_client.get(
+        f"{base}/qrcodes",
+        headers=headers,
+        params={
+            "merchant_id": merchant_id,
+            "app_public_id": app1_public,
+        },
+    ).json()["data"]
+    assert [item["name"] for item in app1_qrs] == ["平台应用一专属码"]
+
+    image = io.BytesIO()
+    Image.new("RGB", (8, 8), (255, 255, 255)).save(image, format="PNG")
+    missing_app = admin_client.post(
+        f"{base}/qrcodes",
+        headers=headers,
+        files={"file": ("qr.png", image.getvalue(), "image/png")},
+        data={
+            "merchant_id": str(merchant_id),
+            "name": "缺少归属的二维码",
+            "channel": "wechat_qr",
+            "amount_mode": "any",
+        },
+    )
+    assert missing_app.status_code == 400
+    wrong_app = admin_client.post(
+        f"{base}/qrcodes",
+        headers=headers,
+        files={"file": ("qr.png", image.getvalue(), "image/png")},
+        data={
+            "merchant_id": str(merchant_id),
+            "app_public_id": other_public,
+            "name": "跨商户归属",
+            "channel": "wechat_qr",
+            "amount_mode": "any",
+        },
+    )
+    assert wrong_app.status_code == 404
+
+    moved = admin_client.patch(
+        f"{base}/qrcodes/{app1_qr_id}",
+        headers=headers,
+        json={"app_public_id": app2_public},
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["data"]["qrcode"]["app_public_id"] == app2_public
+    assert moved.json()["data"]["qrcode"]["app_name"] == "平台范围应用二"
+    assert admin_client.get(
+        f"{base}/qrcodes",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": app1_public},
+    ).json()["data"] == []
+    with SessionLocal() as db:
+        audit = db.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "qrcode.update",
+                AuditLog.app_id == app2_db_id,
+            )
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit is not None
+        assert "平台范围应用一 -> 平台范围应用二" in audit.detail
+    cleared = admin_client.patch(
+        f"{base}/qrcodes/{app1_qr_id}",
+        headers=headers,
+        json={"app_public_id": None},
+    )
+    assert cleared.status_code == 400
+    cross_tenant = admin_client.patch(
+        f"{base}/qrcodes/{app1_qr_id}",
+        headers=headers,
+        json={"app_public_id": other_public},
+    )
+    assert cross_tenant.status_code == 404
+
+    mismatch = admin_client.get(
+        f"{base}/payments",
+        headers=headers,
+        params={"merchant_id": merchant_id, "app_public_id": other_public},
+    )
+    assert mismatch.status_code == 404

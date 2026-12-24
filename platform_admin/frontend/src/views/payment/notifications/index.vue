@@ -29,9 +29,6 @@
         <el-option label="待发送" value="pending" />
         <el-option label="发送中" value="delivering" />
       </el-select>
-      <el-select v-model="filters.merchant_id" clearable filterable placeholder="全部商户" style="width: 180px">
-        <el-option v-for="item in merchants" :key="item.id" :label="item.name" :value="item.id" />
-      </el-select>
       <el-select v-model="filters.event_type" clearable placeholder="全部事件" style="width: 160px">
         <el-option label="支付成功" value="payment.succeeded" />
         <el-option label="退款成功" value="refund.succeeded" />
@@ -44,6 +41,16 @@
       <el-input v-model="filters.keyword" clearable placeholder="事件ID / 支付单 / 商户订单号" style="width: 230px" @keyup.enter="search" />
       <el-button type="primary" @click="search">查询</el-button>
       <el-button @click="resetFilters">重置</el-button>
+      <BusinessScopeFilter
+        :merchants="scope.merchants.value"
+        :apps="scope.apps.value"
+        :merchant-id="scope.merchantId.value"
+        :app-public-id="scope.appPublicId.value"
+        :has-scope="scope.hasScope.value"
+        @merchant-change="scope.changeMerchant"
+        @app-change="scope.changeApp"
+        @clear="scope.clearScope"
+      />
     </div>
 
     <div class="table-panel">
@@ -219,10 +226,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { http } from '@/api/request'
 import { dateTime } from '@/utils/payment'
+import BusinessScopeFilter from '@/components/BusinessScopeFilter.vue'
+import { useBusinessScope } from '@/composables/useBusinessScope'
 
 interface Summary { total: number; pending: number; delivering: number; retrying: number; delivered: number; failed: number }
 interface Attempt {
@@ -238,8 +247,7 @@ const loading = ref(false)
 const page = ref(1)
 const pageSize = 20
 const summary = ref<Summary>({ total: 0, pending: 0, delivering: 0, retrying: 0, delivered: 0, failed: 0 })
-const merchants = ref<any[]>([])
-const filters = reactive({ status: '', merchant_id: '' as number | '', event_type: '', mode: '', keyword: '' })
+const filters = reactive({ status: '', event_type: '', mode: '', keyword: '' })
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<any>(null)
@@ -275,10 +283,10 @@ async function load() {
       params: {
         page: page.value, page_size: pageSize,
         status: filters.status || undefined,
-        merchant_id: filters.merchant_id === '' ? undefined : filters.merchant_id,
         event_type: filters.event_type || undefined,
         mode: filters.mode || undefined,
         keyword: filters.keyword.trim() || undefined,
+        ...scope.scopeParams.value,
       },
     })
     rows.value = res.items
@@ -288,19 +296,13 @@ async function load() {
 async function loadSummary() {
   try {
     summary.value = await http.get<Summary>('/payment-admin/notifications/summary', {
-      params: { merchant_id: filters.merchant_id === '' ? undefined : filters.merchant_id },
+      params: { ...scope.scopeParams.value },
     })
-  } catch (e) { ElMessage.error((e as Error).message) }
-}
-async function loadMerchants() {
-  try {
-    const res = await http.get<any>('/payment-admin/merchants')
-    merchants.value = res.items || []
   } catch (e) { ElMessage.error((e as Error).message) }
 }
 function search() { page.value = 1; load(); loadSummary() }
 function resetFilters() {
-  filters.status = ''; filters.merchant_id = ''; filters.event_type = ''; filters.mode = ''; filters.keyword = ''
+  filters.status = ''; filters.event_type = ''; filters.mode = ''; filters.keyword = ''
   search()
 }
 async function loadDetail(jobId: number) {
@@ -314,14 +316,14 @@ async function loadDetail(jobId: number) {
 async function openDetail(row: any) { await loadDetail(row.id) }
 async function resend(row: any) {
   try {
-    await ElMessageBox.confirm(`确认重新发送事件 ${row.event_id}？`, '重发通知', { type: 'warning' })
+    await ElMessageBox.confirm(`将向 ${row.merchant_name} / ${row.app_name} 重新发送事件 ${row.event_id}，是否继续？`, '重发通知', { type: 'warning' })
     await http.post(`/payment-admin/notifications/${row.id}/resend`)
     ElMessage.success('已重新排入通知队列')
     await load(); await loadSummary()
     if (detailVisible.value && detailJobId.value === row.id) await loadDetail(row.id)
   } catch (e: any) { if (e !== 'cancel' && e !== 'close') ElMessage.error(e?.message || '操作失败') }
 }
-onMounted(async () => { await Promise.all([loadMerchants(), loadSummary(), load()]) })
+const scope = useBusinessScope(async () => { await Promise.all([loadSummary(), load()]) })
 </script>
 
 <style scoped>
