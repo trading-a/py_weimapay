@@ -371,6 +371,14 @@ def rotate_v2_secret(db: Session, app: MerchantApp) -> str:
     return secret
 
 
+def rotate_legacy_secret(db: Session, app: MerchantApp) -> str:
+    secret = generate_legacy_key()
+    app.legacy_key_enc = encrypt_secret(secret)
+    publish_app(db, app)
+    db.flush()
+    return secret
+
+
 def channel_fee_for_app(app: MerchantApp) -> int:
     return app.fee_bps
 

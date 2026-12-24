@@ -90,7 +90,7 @@ import requests
 
 GATEWAY = "https://pay.example.com"
 KEY_ID = "key_xxx"                 # 应用管理里的新接口 Key ID
-SECRET = "sk_xxx"                  # 创建/轮换密钥时只显示一次，仅放服务端
+SECRET = "sk_xxx"                  # V1 密钥：商户控制台“密钥管理”可随时查看和轮换，仅放服务端
 
 def signed_headers(method: str, path: str, body: bytes, query: str = "") -> dict:
     timestamp = str(int(time.time()))
@@ -185,7 +185,7 @@ lower_hex(sha256(raw_body))
 - `METHOD` 大写。
 - 查询参数按名称、值 UTF-8 字节排序，以 `&` 连接；键和值用 RFC 3986 百分号编码，空格为 `%20`。没有参数时为空字符串。
 - 对实际发送的 `raw_body` 求摘要，签名后服务端才解析 JSON；空 body 的摘要为 `e3b0c...`。
-- 密钥为创建应用或轮换 V1 密钥时显示一次的 `sk_...`。
+- 密钥为 `sk_...`，可在商户控制台“应用管理 → 密钥管理”随时查看；轮换后旧 Key ID 和旧密钥立即失效，需要同步更新商户服务端。
 - 时间与服务器相差超过 300 秒返回 `TIMESTAMP_INVALID`。同一 Key ID 的 `X-Nonce` 在有效窗口内不能复用；业务重试需重新签名、换 Nonce。
 
 成功统一为 `{"request_id":"req_...","data":{...}}`。错误为 HTTP 状态码 +：

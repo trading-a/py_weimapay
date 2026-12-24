@@ -18,6 +18,12 @@ const monitorOpen = ref(false)
 const monitorLoading = ref(false)
 const monitorError = ref('')
 const monitor = ref<any>(null)
+const credentialsOpen = ref(false)
+const credentialsLoading = ref(false)
+const credentialsError = ref('')
+const credentialsRotating = ref('')
+const credentials = ref<any>(null)
+const credentialsApp = ref<any>(null)
 const canManage = computed(() => auth.can('merchant:apps:manage'))
 const defaults = () => ({
   name: '', legacy_mid: '', legacy_key: '', default_notify_url: '', default_return_url: '',
@@ -71,14 +77,81 @@ async function save() {
     await load()
   } catch (e) { ElMessage.error((e as Error).message) } finally { saving.value = false }
 }
-async function rotateSecret(app: any) {
+async function openCredentials(app: any) {
+  credentialsApp.value = app
+  credentialsOpen.value = true
+  credentialsLoading.value = true
+  credentialsError.value = ''
+  credentials.value = null
   try {
-    await ElMessageBox.confirm('轮换后旧的新接口密钥立即失效。旧版接入密钥不会变化。确认继续？', '轮换新接口密钥', { type: 'warning', confirmButtonText: '确认轮换', cancelButtonText: '取消' })
-    const res = await http.post(`/console/apps/${app.id}/rotate-v2-secret`) as any
-    secrets.value = { v2_secret: res.secret, v2_key_id: res.key_id, legacy_mid: res.app.legacy_mid }
-    secretsOpen.value = true
+    credentials.value = await http.get(`/console/apps/${app.id}/credentials`)
+  } catch (e) {
+    credentialsError.value = (e as Error).message
+  } finally {
+    credentialsLoading.value = false
+  }
+}
+function clearCredentials() {
+  credentials.value = null
+  credentialsError.value = ''
+  credentialsRotating.value = ''
+}
+function openMonitorFromCredentials() {
+  const app = credentialsApp.value
+  credentialsOpen.value = false
+  if (app) window.setTimeout(() => openMonitorConfig(app), 0)
+}
+async function loadCredentials() {
+  if (!credentialsApp.value) return
+  credentialsLoading.value = true
+  credentialsError.value = ''
+  try {
+    credentials.value = await http.get(`/console/apps/${credentialsApp.value.id}/credentials`)
+  } catch (e) {
+    credentialsError.value = (e as Error).message
+  } finally {
+    credentialsLoading.value = false
+  }
+}
+async function rotateLegacySecret() {
+  if (!credentialsApp.value) return
+  try {
+    await ElMessageBox.confirm(
+      '轮换后旧版接口签名和当前监控端配置中的旧密钥立即失效。商户服务端和监控端都需要改用新密钥。确认继续？',
+      '轮换旧版通信密钥',
+      { type: 'warning', confirmButtonText: '确认轮换', cancelButtonText: '取消' },
+    )
+    credentialsRotating.value = 'legacy'
+    const res = await http.post(`/console/apps/${credentialsApp.value.id}/rotate-legacy-secret`) as any
+    credentialsApp.value = res.app
+    credentials.value = { ...credentials.value, app: res.app, legacy_key: res.legacy_key, legacy_mid: res.app.legacy_mid }
+    ElMessage.success('旧版通信密钥已轮换，请重新获取监控端配置')
     await load()
-  } catch (e) { if (e !== 'cancel' && e !== 'close') ElMessage.error((e as Error).message) }
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error((e as Error).message)
+  } finally {
+    credentialsRotating.value = ''
+  }
+}
+async function rotateV2Secret() {
+  if (!credentialsApp.value) return
+  try {
+    await ElMessageBox.confirm(
+      '轮换后使用旧 V1 密钥的接口请求和 Webhook 验签立即失效。商户服务端需要同步更新 Key ID 和密钥。确认继续？',
+      '轮换 V1 密钥',
+      { type: 'warning', confirmButtonText: '确认轮换', cancelButtonText: '取消' },
+    )
+    credentialsRotating.value = 'v2'
+    const res = await http.post(`/console/apps/${credentialsApp.value.id}/rotate-v2-secret`) as any
+    credentialsApp.value = res.app
+    credentials.value = { ...credentials.value, app: res.app, v2_key_id: res.key_id, v2_secret: res.secret }
+    ElMessage.success('V1 密钥已轮换')
+    await load()
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error((e as Error).message)
+  } finally {
+    credentialsRotating.value = ''
+  }
 }
 async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); ElMessage.success('已复制') } catch { ElMessage.warning('浏览器未允许自动复制，请手动选择') }
@@ -121,7 +194,7 @@ onMounted(load)
         <button v-if="canManage" class="btn btn-primary btn-sm" @click="openCreate">＋ 新增应用</button>
       </div>
     </div>
-    <div class="callout info" style="margin-bottom:16px"><span>i</span><div><strong>接入文档：</strong>接入号、密钥、回调和监控端的配置方式见 <a href="/docs/legacy-api" target="_blank" rel="noopener">旧版接口文档</a>，新接入也可查看 <a href="/docs/api-v1" target="_blank" rel="noopener">V1 接口文档</a>。监控端文件在 <a href="/downloads" target="_blank" rel="noopener">下载中心</a>；旧版通信密钥可在具备管理权限时通过“监控端配置”查看并记录审计。</div></div>
+    <div class="callout info" style="margin-bottom:16px"><span>i</span><div><strong>接入文档：</strong>接入号、密钥、回调和监控端的配置方式见 <a href="/docs/legacy-api" target="_blank" rel="noopener">旧版接口文档</a>，新接入也可查看 <a href="/docs/api-v1" target="_blank" rel="noopener">V1 接口文档</a>。监控端文件在 <a href="/downloads" target="_blank" rel="noopener">下载中心</a>；应用凭据可在具备管理权限时通过“密钥管理”随时查看和轮换，并记录审计。</div></div>
     <section class="panel">
       <div class="panel-head"><div><h3>{{ auth.merchant?.name }} 的应用</h3><p>{{ items.length }} 个接入身份</p></div></div>
       <div class="data-table-wrap"><table class="data-table" v-loading="loading">
@@ -136,8 +209,8 @@ onMounted(load)
             <td class="muted">{{ dt(app.updated_at) }}</td>
             <td class="app-actions">
               <button v-if="canManage" class="btn btn-ghost btn-sm" @click="openEdit(app)">配置</button>
+              <button v-if="canManage" class="btn btn-ghost btn-sm" @click="openCredentials(app)">密钥管理</button>
               <button v-if="canManage" class="btn btn-ghost btn-sm" :disabled="!app.legacy_key_set" :title="app.legacy_key_set ? '查看监控端二维码和配置字符串' : '请先配置旧版通信密钥'" @click="openMonitorConfig(app)">监控端配置</button>
-              <button v-if="canManage" class="btn btn-quiet btn-sm" @click="rotateSecret(app)">轮换 V1 密钥</button>
             </td>
           </tr>
           <tr v-if="!loading && !items.length"><td colspan="7"><div class="empty"><strong>还没有接入应用</strong>创建一个应用后，它会拥有独立的应用编号和接入凭据。</div></td></tr>
@@ -163,14 +236,43 @@ onMounted(load)
       </form>
     </el-dialog>
 
-    <el-dialog v-model="secretsOpen" title="请立即保存接入凭据" width="560px" :close-on-click-modal="false">
-      <div class="callout warn" style="margin-bottom:16px"><span>!</span><div>新接口密钥只在本次显示，关闭后平台不会再次明文展示。旧版通信密钥可由具备应用管理权限的成员通过“监控端配置”再次查看，并会记录审计。请只保存在商户的安全配置中，不要写入前端代码或日志。</div></div>
+    <el-dialog v-model="secretsOpen" title="应用接入凭据" width="560px" :close-on-click-modal="false">
+      <div class="callout info" style="margin-bottom:16px"><span>i</span><div>以下凭据已生效，可随时在“密钥管理”中再次查看和轮换。请只保存在商户的安全配置中，不要写入公开代码或日志。</div></div>
       <div class="secret-row" v-if="secrets.legacy_mid"><span class="key">旧版接入号 mid</span><b class="mono">{{ secrets.legacy_mid }}</b></div>
       <div v-if="secrets.legacy_key" class="secret-row"><span class="key">旧版通信密钥</span><b class="mono">{{ secrets.legacy_key }}</b></div>
       <div v-if="secrets.v2_key_id" class="secret-row"><span class="key">新接口 Key ID</span><b class="mono">{{ secrets.v2_key_id }}</b></div>
       <div v-if="secrets.v2_secret" class="secret-row"><span class="key">新接口密钥</span><b class="mono">{{ secrets.v2_secret }}</b></div>
       <div class="secret-box" v-if="secrets.legacy_key">旧版请求签名：md5(mid + payId + param + type + price + legacy_key)</div>
-      <template #footer><button class="btn btn-primary" @click="secretsOpen=false">我已保存</button></template>
+      <template #footer><button class="btn btn-primary" @click="secretsOpen=false">我知道了</button></template>
+    </el-dialog>
+
+    <el-dialog v-model="credentialsOpen" title="密钥管理" width="650px" destroy-on-close @closed="clearCredentials">
+      <div v-if="credentialsLoading" class="monitor-state">正在读取应用凭据…</div>
+      <div v-else-if="credentialsError" class="callout warn"><span>!</span><div>{{ credentialsError }} <button class="copy-mini" type="button" @click="loadCredentials">重新读取</button></div></div>
+      <div v-else-if="credentials" class="credentials-panel">
+        <div class="callout info"><span>i</span><div>应用配置可在“配置”中查看和修改；这里展示当前生效的接入凭据。查看和轮换都需要应用管理权限，并记录审计。</div></div>
+        <section class="credentials-block">
+          <div class="credentials-block-head">
+            <div><b>旧版接口</b><small>旧版签名、回调与监控端配置</small></div>
+            <button class="btn btn-ghost btn-sm" type="button" :disabled="credentialsRotating !== ''" @click="rotateLegacySecret">{{ credentialsRotating === 'legacy' ? '正在轮换…' : '轮换旧版密钥' }}</button>
+          </div>
+          <div class="secret-row"><span class="key">旧版接入号 mid</span><b class="mono secret-value">{{ credentials.legacy_mid || '未配置' }}</b><button class="copy-mini" type="button" @click="copy(credentials.legacy_mid)">复制</button></div>
+          <div class="secret-row"><span class="key">旧版通信密钥</span><b class="mono secret-value">{{ credentials.legacy_key || '未配置' }}</b><button class="copy-mini" type="button" :disabled="!credentials.legacy_key" @click="copy(credentials.legacy_key)">复制</button></div>
+        </section>
+        <section class="credentials-block">
+          <div class="credentials-block-head">
+            <div><b>V1 接口</b><small>请求签名、退款和 Webhook 验签</small></div>
+            <button class="btn btn-ghost btn-sm" type="button" :disabled="credentialsRotating !== ''" @click="rotateV2Secret">{{ credentialsRotating === 'v2' ? '正在轮换…' : '轮换 V1 密钥' }}</button>
+          </div>
+          <div class="secret-row"><span class="key">V1 Key ID</span><b class="mono secret-value">{{ credentials.v2_key_id || '未配置' }}</b><button class="copy-mini" type="button" :disabled="!credentials.v2_key_id" @click="copy(credentials.v2_key_id)">复制</button></div>
+          <div class="secret-row"><span class="key">V1 密钥</span><b class="mono secret-value">{{ credentials.v2_secret || '未配置' }}</b><button class="copy-mini" type="button" :disabled="!credentials.v2_secret" @click="copy(credentials.v2_secret)">复制</button></div>
+        </section>
+        <div class="callout warn"><span>!</span><div>轮换立即生效。轮换旧版密钥后，旧接口签名和当前监控端二维码/配置字符串都会失效；轮换 V1 密钥后，使用旧密钥的请求和 Webhook 验签会失败。请先安排好商户服务端同步更新。</div></div>
+        <div class="credentials-foot">
+          <a href="/downloads" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">打开下载中心 ↗</a>
+          <button class="btn btn-primary btn-sm" type="button" @click="openMonitorFromCredentials">打开监控端配置</button>
+        </div>
+      </div>
     </el-dialog>
 
     <el-dialog v-model="monitorOpen" title="监控端配置" width="680px" destroy-on-close @closed="clearMonitorConfig">
@@ -222,5 +324,16 @@ code { background:#edf0e9; padding:2px 5px; border-radius:4px; font-size:11px; }
 .config-string { display:block; width:100%; user-select:all; word-break:break-all; font-size:11px; line-height:1.75; background:#f2f3ea; border:1px solid #dfe4d7; border-radius:9px; padding:10px 12px; color:#264b3b; }
 .monitor-steps { margin:5px 0 0; padding-left:19px; color:var(--muted); font-size:12px; line-height:1.85; }
 .monitor-foot { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+.credentials-panel { display:grid; gap:14px; }
+.credentials-block { border:1px solid var(--line); border-radius:12px; padding:0 14px; background:#fdfbf5; }
+.credentials-block-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:13px 0 8px; border-bottom:1px solid var(--line); }
+.credentials-block-head b { display:block; font-size:13px; color:#2c4536; }
+.credentials-block-head small { display:block; margin-top:2px; color:var(--muted); font-size:10px; }
+.secret-row { padding:9px 0; }
+.secret-value { flex:1; min-width:0; text-align:right; overflow-wrap:anywhere; font-size:11px; color:#294b3a; }
+.copy-mini { border:1px solid var(--line); background:#fff; color:var(--green-700); border-radius:6px; padding:4px 7px; font-size:10px; cursor:pointer; white-space:nowrap; }
+.copy-mini:hover { border-color:#b5c8b7; }
+.copy-mini:disabled { opacity:.4; cursor:not-allowed; }
+.credentials-foot { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
 @media (max-width:600px){ .monitor-grid{grid-template-columns:1fr;}.monitor-qr img{max-width:220px;} .app-actions{flex-wrap:wrap;} }
 </style>

@@ -168,3 +168,9 @@ def test_lock_rejects_concurrent_owner_and_env_file_does_not_override_os(tmp_pat
     env = servicectl._load_env_file(str(env_file))
     assert env["WM_ENV"] == "development"
     assert env["FROM_FILE"] == "yes"
+
+
+def test_gateway_listen_host_is_configurable(monkeypatch):
+    monkeypatch.setenv("WM_GATEWAY_BIND_HOST", "0.0.0.0")
+    argv = list(servicectl.build_service_specs()["gateway"].argv)
+    assert argv[argv.index("--host") + 1] == "0.0.0.0"

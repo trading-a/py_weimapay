@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.crypto import decrypt_secret
 from app.core.db import get_db
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.core.timeutil import iso_utc, local_day_start_utc, now_utc
@@ -44,6 +45,7 @@ from app.services.control import (
     publish_app,
     republish_all,
     republish_merchant,
+    rotate_legacy_secret,
     rotate_v2_secret,
     serialize_app,
     serialize_merchant,
@@ -558,6 +560,54 @@ def app_monitor_config(
         "config_string": config.config_string,
         "qr_data_url": config.qr_data_url,
     }
+
+
+@router.get("/apps/{app_id}/credentials")
+def app_credentials(
+    app_id: int,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
+    legacy_key = decrypt_secret(app.legacy_key_enc) if app.legacy_key_enc else ""
+    v2_secret = decrypt_secret(app.v2_secret_enc) if app.v2_secret_enc else ""
+    add_audit(
+        db,
+        action="app.credentials.view",
+        actor_user_id=ctx.user.id,
+        merchant_id=app.merchant_id,
+        target_type="app",
+        target_id=app.public_id,
+        detail=app.name,
+    )
+    db.commit()
+    return {
+        "app": serialize_app(db, app),
+        "legacy_mid": app.legacy_mid or "",
+        "legacy_key": legacy_key,
+        "v2_key_id": app.v2_key_id or "",
+        "v2_secret": v2_secret,
+    }
+
+
+@router.post("/apps/{app_id}/rotate-legacy-secret")
+def rotate_app_legacy_secret(
+    app_id: int,
+    ctx: AuthContext = Depends(csrf_auth),
+    db: Session = Depends(get_db),
+):
+    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
+    secret = rotate_legacy_secret(db, app)
+    add_audit(
+        db,
+        action="app.rotate_legacy_secret",
+        actor_user_id=ctx.user.id,
+        merchant_id=app.merchant_id,
+        target_type="app",
+        target_id=app.public_id,
+    )
+    db.commit()
+    return {"app": serialize_app(db, app), "legacy_key": secret}
 
 
 @router.post("/apps/{app_id}/rotate-v2-secret")

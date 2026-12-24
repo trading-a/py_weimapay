@@ -94,7 +94,29 @@ class ServiceSpec:
         return f"http://127.0.0.1:{self.port}{self.health_path}"
 
 
-def build_service_specs(python: str | None = None) -> dict[str, ServiceSpec]:
+def _gateway_bind_host(env: dict[str, str] | None = None) -> str:
+    value = (env or {}).get("WM_GATEWAY_BIND_HOST", "").strip()
+    if value:
+        return value
+    configured = os.environ.get("WM_GATEWAY_BIND_HOST", "").strip()
+    if configured:
+        return configured
+    try:
+        from dotenv import dotenv_values
+
+        env_file = REPO_ROOT / "backend" / ".env"
+        if env_file.is_file():
+            value = (dotenv_values(env_file).get("WM_GATEWAY_BIND_HOST") or "").strip()
+            if value:
+                return value
+    except (ImportError, OSError):
+        pass
+    return "127.0.0.1"
+
+
+def build_service_specs(
+    python: str | None = None, env: dict[str, str] | None = None
+) -> dict[str, ServiceSpec]:
     executable = python or sys.executable
     backend = REPO_ROOT / "backend"
     platform_backend = REPO_ROOT / "platform_admin" / "backend"
@@ -107,7 +129,7 @@ def build_service_specs(python: str | None = None) -> dict[str, ServiceSpec]:
                 "uvicorn",
                 "app.gateway.main:app",
                 "--host",
-                "127.0.0.1",
+                _gateway_bind_host(env),
                 "--port",
                 "8001",
                 "--proxy-headers",
@@ -1048,7 +1070,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ServiceControlError("migrate 命令不接受动作参数")
             return migrate_database(env)
 
-        specs = build_service_specs()
+        specs = build_service_specs(env=env)
         runtime = _runtime_dir(env)
         if args.service == "all":
             action = args.action or "status"
