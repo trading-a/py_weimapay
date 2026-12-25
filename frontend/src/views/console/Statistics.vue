@@ -2,17 +2,20 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
+import ConsolePageHeader from '../../components/ConsolePageHeader.vue'
 import { useScopedLoader } from '../../composables/useScopedLoader'
-import { channelName, money, paymentStatus, statusClass, timezoneLabel } from '../../utils/format'
+import { money, paymentStatus, statusClass, statusTagType, timezoneLabel } from '../../utils/format'
 
 const data = ref<any>(null)
-const loading = ref(false)
+const loading = ref(true)
+const loadFailed = ref(false)
 const channels = ref<any[]>([])
 const filters = reactive({ days: 30, channel: '' })
 const periods = [7, 14, 30, 90]
+let requestSeq = 0
 
 const maxDaily = computed(() => Math.max(1, ...(data.value?.daily || []).map((d: any) => Math.max(d.paid_amount, d.refund_amount))))
-const channelColors = ['#226f54', '#d38a59', '#52796f', '#c9a66b', '#7e8f7a', '#8b5e6b']
+const channelColors = ['#2563eb', '#0ea5e9', '#14b8a6', '#f59e0b', '#6366f1', '#64748b']
 const statusLabel = (status: string) => paymentStatus[status] || status
 const chartSummary = computed(() => {
   const daily = data.value?.daily || []
@@ -22,172 +25,242 @@ const chartSummary = computed(() => {
 })
 
 async function load() {
+  const seq = ++requestSeq
   loading.value = true
+  loadFailed.value = false
   try {
     const params: any = { days: filters.days, ...scope.scopeParams }
     if (filters.channel) params.channel = filters.channel
-    data.value = await http.get('/console/statistics', { params })
-  } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
+    const res = await http.get('/console/statistics', { params })
+    if (seq !== requestSeq) return
+    data.value = res
+  } catch (e) {
+    if (seq !== requestSeq) return
+    if (!data.value) loadFailed.value = true
+    ElMessage.error((e as Error).message)
+  } finally {
+    if (seq === requestSeq) loading.value = false
+  }
 }
-function setDays(value: number) { filters.days = value; load() }
-function resetFilters() { filters.channel = ''; filters.days = 30; load() }
+
+function resetFilters() {
+  filters.channel = ''
+  filters.days = 30
+  void load()
+}
 
 const scope = useScopedLoader(load)
 
 onMounted(async () => {
   try {
     const res = await http.get('/console/channels') as any
-    channels.value = res.items
-  } catch { /* filters are optional */ }
+    channels.value = res.items || []
+  } catch { /* 渠道筛选项读取失败时仍可查看全部渠道 */ }
 })
 </script>
 
 <template>
-  <div v-loading="loading" class="stats-page">
-    <div class="page-head">
-    <div><span class="eyebrow">Business intelligence</span><h1>数据统计</h1><p>按成功收款和退款的实际发生时间统计，数据按{{ timezoneLabel(data?.range?.timezone) }}自然日汇总。支付单状态单独展示，不把待付款、退款和失败混入收入。</p></div>
-    </div>
+  <div class="console-page stats-page">
+    <ConsolePageHeader
+      title="数据统计"
+      :description="`按成功收款和退款的实际发生时间统计，数据按${timezoneLabel(data?.range?.timezone)}自然日汇总。支付单状态单独展示，不把待付款、退款和失败混入收入。`"
+    />
 
-    <div class="filter-bar panel-flat">
-      <div class="periods">
-        <button v-for="p in periods" :key="p" class="period-btn" :class="{ active: filters.days === p }" @click="setDays(p)">{{ p }} 天</button>
-      </div>
-      <div class="bar-divider"></div>
-      <select v-model="filters.channel" class="field-select compact" @change="load">
-        <option value="">全部渠道</option>
-        <option v-for="c in channels" :key="c.code" :value="c.code">{{ c.display_name }}</option>
-      </select>
-      <button v-if="filters.channel || filters.days !== 30" class="btn btn-quiet btn-sm" @click="resetFilters">重置筛选</button>
-      <span class="scope-note">范围：{{ scope.scopeLabel }}</span>
-      <span class="bar-spacer"></span>
-      <span class="range-label">{{ data?.range?.from }} — {{ data?.range?.to }} · 最近 {{ filters.days }} 天</span>
-    </div>
+    <section class="console-card stats-filter">
+      <el-radio-group v-model="filters.days" @change="load">
+        <el-radio-button v-for="p in periods" :key="p" :value="p">{{ p }} 天</el-radio-button>
+      </el-radio-group>
+      <el-select v-model="filters.channel" clearable placeholder="全部渠道" style="width: 160px" @change="load">
+        <el-option v-for="c in channels" :key="c.code" :label="c.display_name" :value="c.code" />
+      </el-select>
+      <el-button v-if="filters.channel || filters.days !== 30" @click="resetFilters">重置筛选</el-button>
+      <span class="stats-filter__scope">范围：{{ scope.scopeLabel }}</span>
+      <span class="stats-filter__range">
+        {{ data?.range?.from || '—' }} 至 {{ data?.range?.to || '—' }} · 最近 {{ filters.days }} 天
+      </span>
+    </section>
 
-    <template v-if="data">
-      <div class="stat-grid">
-        <div class="stat-card dark"><div class="label"><span>成功收款</span><span>01</span></div><div class="value">{{ money(data.totals.paid_amount) }}</div><div class="sub">{{ data.totals.paid_count }} 笔 · 客单价 {{ money(data.totals.average_ticket) }}</div></div>
-        <div class="stat-card"><div class="label"><span>净收款</span><span>02</span></div><div class="value">{{ money(data.totals.net_amount) }}</div><div class="sub">成功收款减去已发生退款</div></div>
-        <div class="stat-card warm"><div class="label"><span>已发生退款</span><span>03</span></div><div class="value">{{ money(data.totals.refund_amount) }}</div><div class="sub">{{ data.totals.refund_count }} 笔退款</div></div>
-        <div class="stat-card"><div class="label"><span>平台费用</span><span>04</span></div><div class="value">{{ money(data.totals.fee_amount) }}</div><div class="sub">按每笔成功收款时的费率快照累计</div></div>
-      </div>
-
-      <div class="stats-grid">
-        <section class="panel trend-panel">
-          <div class="panel-head">
-            <div><h3>收退款趋势</h3><p>每日已确认的支付金额与退款金额</p></div>
-            <div class="trend-legend"><span><i class="dot paid"></i>成功收款 {{ money(chartSummary.paid) }}</span><span><i class="dot refund"></i>退款 {{ money(chartSummary.refund) }}</span></div>
+    <div v-loading="loading" element-loading-text="正在加载经营统计…" class="stats-content">
+      <template v-if="data">
+        <div class="console-metrics">
+          <div class="console-metric console-metric--primary">
+            <div class="console-metric__label">成功收款</div>
+            <div class="console-metric__value">{{ money(data.totals.paid_amount) }}</div>
+            <div class="console-metric__sub">{{ data.totals.paid_count }} 笔 · 客单价 {{ money(data.totals.average_ticket) }}</div>
           </div>
-          <div class="panel-body">
-            <div class="trend-plot">
-              <div class="y-axis"><span>{{ money(maxDaily) }}</span><span>{{ money(Math.round(maxDaily / 2)) }}</span><span>¥0</span></div>
-              <div class="bars">
-                <div v-for="(d, index) in data.daily" :key="d.date" class="column" :title="`${d.date}：收款 ${money(d.paid_amount)}（${d.paid_count} 笔），退款 ${money(d.refund_amount)}（${d.refund_count} 笔），费用 ${money(d.fee_amount)}`">
-                  <div class="stack">
-                    <div v-if="d.refund_amount" class="bar refund" :style="{ height: Math.max(2, d.refund_amount / maxDaily * 190) + 'px' }"></div>
-                    <div v-if="d.paid_amount" class="bar paid" :style="{ height: Math.max(4, d.paid_amount / maxDaily * 190) + 'px' }"></div>
-                    <div v-if="!d.paid_amount && !d.refund_amount" class="zero"></div>
+          <div class="console-metric">
+            <div class="console-metric__label">净收款</div>
+            <div class="console-metric__value">{{ money(data.totals.net_amount) }}</div>
+            <div class="console-metric__sub">成功收款减去已发生退款</div>
+          </div>
+          <div class="console-metric console-metric--warning">
+            <div class="console-metric__label">已发生退款</div>
+            <div class="console-metric__value">{{ money(data.totals.refund_amount) }}</div>
+            <div class="console-metric__sub">{{ data.totals.refund_count }} 笔退款</div>
+          </div>
+          <div class="console-metric">
+            <div class="console-metric__label">平台费用</div>
+            <div class="console-metric__value">{{ money(data.totals.fee_amount) }}</div>
+            <div class="console-metric__sub">按每笔成功收款时的费率快照累计</div>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <section class="console-card stats-trend">
+            <div class="console-card__head">
+              <div><h3>收退款趋势</h3><p>每日已确认的支付金额与退款金额</p></div>
+              <div class="stats-legend">
+                <span><i class="paid"></i>成功收款 {{ money(chartSummary.paid) }}</span>
+                <span><i class="refund"></i>退款 {{ money(chartSummary.refund) }}</span>
+              </div>
+            </div>
+            <div class="stats-trend__plot">
+              <div class="stats-trend__axis"><span>{{ money(maxDaily) }}</span><span>{{ money(Math.round(maxDaily / 2)) }}</span><span>¥0</span></div>
+              <div class="stats-trend__bars">
+                <div
+                  v-for="(d, index) in data.daily"
+                  :key="d.date"
+                  class="stats-trend__column"
+                  :title="`${d.date}：收款 ${money(d.paid_amount)}（${d.paid_count} 笔），退款 ${money(d.refund_amount)}（${d.refund_count} 笔），费用 ${money(d.fee_amount)}`"
+                >
+                  <div class="stats-trend__stack">
+                    <div v-if="d.refund_amount" class="stats-trend__refund" :style="{ height: Math.max(2, d.refund_amount / maxDaily * 190) + 'px' }"></div>
+                    <div v-if="d.paid_amount" class="stats-trend__paid" :style="{ height: Math.max(4, d.paid_amount / maxDaily * 190) + 'px' }"></div>
+                    <div v-if="!d.paid_amount && !d.refund_amount" class="stats-trend__zero"></div>
                   </div>
-                  <span class="x-label" v-if="filters.days <= 14 || index % Math.ceil(filters.days / 10) === 0 || index === data.daily.length - 1">{{ d.date.slice(5) }}</span>
+                  <span v-if="filters.days <= 14 || index % Math.ceil(filters.days / 10) === 0 || index === data.daily.length - 1">{{ d.date.slice(5) }}</span>
                 </div>
               </div>
             </div>
-            <div class="metric-line"><div><span>期间创建支付单</span><b>{{ data.totals.created_count }}</b></div><div><span>成功确认</span><b>{{ data.totals.paid_count }}</b></div><div><span>成功退款</span><b>{{ data.totals.refund_count }}</b></div><div><span>净额率</span><b>{{ data.totals.paid_amount ? Math.round(data.totals.net_amount / data.totals.paid_amount * 100) : 0 }}%</b></div></div>
-          </div>
-        </section>
+            <div class="stats-trend__metrics">
+              <div><span>期间创建支付单</span><b>{{ data.totals.created_count }}</b></div>
+              <div><span>成功确认</span><b>{{ data.totals.paid_count }}</b></div>
+              <div><span>成功退款</span><b>{{ data.totals.refund_count }}</b></div>
+              <div><span>净额率</span><b>{{ data.totals.paid_amount ? Math.round(data.totals.net_amount / data.totals.paid_amount * 100) : 0 }}%</b></div>
+            </div>
+          </section>
 
-        <section class="panel channel-panel">
-        <div class="panel-head"><div><h3>各支付方式收款</h3><p>成功收款金额占比</p></div></div>
-          <div class="panel-body">
+          <section class="console-card stats-channels">
+            <div class="console-card__head"><div><h3>各支付方式收款</h3><p>成功收款金额占比</p></div></div>
             <template v-if="data.channels.length">
-              <div v-for="(c, i) in data.channels" :key="c.channel" class="channel-row">
-                <div class="channel-row-head"><span><i class="dot" :style="{ background: channelColors[i % channelColors.length] }"></i>{{ c.display_name }}<small>{{ c.paid_count }} 笔</small></span><b>{{ money(c.paid_amount) }}</b></div>
-                <div class="share-track"><div class="share-fill" :style="{ width: Math.max(2, c.share_bps / 100) + '%', background: channelColors[i % channelColors.length] }"></div></div>
-                <div class="share-caption">{{ (c.share_bps / 100).toFixed(1) }}%</div>
+              <div v-for="(c, i) in data.channels" :key="c.channel" class="stats-channel-row">
+                <div class="stats-channel-row__head">
+                  <span><i :style="{ background: channelColors[i % channelColors.length] }"></i>{{ c.display_name }}<small>{{ c.paid_count }} 笔</small></span>
+                  <b>{{ money(c.paid_amount) }}</b>
+                </div>
+                <div class="stats-share-track"><div :style="{ width: Math.max(2, c.share_bps / 100) + '%', background: channelColors[i % channelColors.length] }"></div></div>
+                <div class="stats-share-caption">{{ (c.share_bps / 100).toFixed(1) }}%</div>
+              </div>
+              <div class="stats-channel-foot"><span>占比按成功金额计算</span><span>合计 {{ money(data.totals.paid_amount) }}</span></div>
+            </template>
+            <div v-else class="console-empty console-empty--small"><strong>暂无成功收款</strong><span>当前筛选条件下没有已确认的支付。</span></div>
+          </section>
+        </div>
+
+        <div class="stats-lower">
+          <section class="console-card">
+            <div class="console-card__head"><div><h3>支付单状态分布</h3><p>期间创建的支付单，按当前状态查看</p></div></div>
+            <div v-if="data.status_breakdown.length" class="stats-status-list">
+              <div v-for="item in data.status_breakdown" :key="item.status" class="stats-status-row">
+                <el-tag :type="statusTagType(item.status)" size="small">{{ statusLabel(item.status) }}</el-tag>
+                <div class="stats-status-track"><div :class="['stats-status-fill', statusClass(item.status)]" :style="{ width: Math.max(2, data.totals.created_count ? item.count / data.totals.created_count * 100 : 0) + '%' }"></div></div>
+                <b>{{ item.count }} 笔</b>
+                <span>{{ money(item.amount) }}</span>
+              </div>
+            </div>
+            <div v-else class="console-empty console-empty--small"><strong>暂无支付单</strong><span>当前筛选条件下没有创建的订单。</span></div>
+          </section>
+
+          <section class="console-card">
+            <div class="console-card__head"><div><h3>应用贡献</h3><p>成功收款按应用汇总</p></div></div>
+            <template v-if="data.apps.length">
+              <div v-for="a in data.apps" :key="a.app_public_id" class="stats-app-row">
+                <div><b>{{ a.app_name }}</b><small class="console-mono">{{ a.app_public_id }}</small></div>
+                <div class="stats-app-row__numbers"><strong>{{ money(a.paid_amount) }}</strong><small>{{ a.paid_count }} 笔</small></div>
               </div>
             </template>
-            <div v-else class="mini-empty"><strong>暂无成功收款</strong><span>当前筛选条件下没有已确认的支付。</span></div>
-            <div class="channel-foot" v-if="data.channels.length"><span>占比按成功金额计算</span><span>合计 {{ money(data.totals.paid_amount) }}</span></div>
-          </div>
-        </section>
+            <div v-else class="console-empty console-empty--small"><strong>暂无应用数据</strong><span>成功收款产生后会出现在这里。</span></div>
+          </section>
+        </div>
+      </template>
+
+      <div v-else-if="!loading && loadFailed" class="console-empty stats-state">
+        <strong>经营统计加载失败</strong>
+        <span>请检查网络或稍后重试。</span>
+        <el-button type="primary" plain size="small" @click="load">重新加载</el-button>
       </div>
-
-      <div class="lower-grid">
-        <section class="panel">
-        <div class="panel-head"><div><h3>支付单状态分布</h3><p>期间创建的支付单，按当前状态查看</p></div></div>
-          <div class="panel-body status-list">
-            <div v-for="item in data.status_breakdown" :key="item.status" class="status-row">
-              <span class="tag" :class="statusClass(item.status)">{{ statusLabel(item.status) }}</span>
-              <div class="status-track"><div :class="['status-fill', statusClass(item.status)]" :style="{ width: Math.max(2, data.totals.created_count ? item.count / data.totals.created_count * 100 : 0) + '%' }"></div></div>
-              <b>{{ item.count }} 笔</b><span>{{ money(item.amount) }}</span>
-            </div>
-            <div v-if="!data.status_breakdown.length" class="mini-empty"><strong>暂无支付单</strong><span>当前筛选条件下没有创建的订单。</span></div>
-          </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head"><div><h3>应用贡献</h3><p>成功收款按应用汇总</p></div></div>
-          <div class="panel-body app-list">
-            <div v-for="a in data.apps" :key="a.app_public_id" class="app-row"><div><b>{{ a.app_name }}</b><small class="mono">{{ a.app_public_id }}</small></div><div class="app-numbers"><strong>{{ money(a.paid_amount) }}</strong><small>{{ a.paid_count }} 笔</small></div></div>
-            <div v-if="!data.apps.length" class="mini-empty"><strong>暂无应用数据</strong><span>成功收款产生后会出现在这里。</span></div>
-          </div>
-        </section>
+      <div v-else-if="!loading" class="console-empty stats-state">
+        <strong>暂无统计数据</strong>
+        <span>当前条件下还没有可展示的经营数据。</span>
       </div>
-
-    </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.stats-page { min-height:460px; }
-.filter-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:11px 14px; margin-bottom:16px; border-radius:13px; background:#fbfaf4; }
-.periods { display:flex; padding:3px; background:#e9e8de; border-radius:10px; gap:2px; }
-.period-btn { border:0; background:transparent; border-radius:8px; padding:7px 12px; cursor:pointer; font-size:11px; font-weight:600; color:#69736b; }
-.period-btn.active { background:#fffdf8; color:var(--green-800); box-shadow:0 2px 7px rgba(30,50,35,.08); }
-.bar-divider { width:1px; height:22px; background:var(--line); }
-.field-select.compact { width:auto; min-width:118px; padding:8px 28px 8px 10px; font-size:11px; }
-.bar-spacer { flex:1; }
-.range-label { color:#909990; font-size:10px; }
-.stats-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(270px,.62fr); gap:15px; margin-bottom:15px; align-items:stretch; }
-.stats-grid > .panel { min-width:0; }
-.trend-panel .panel-head,.channel-panel .panel-head,.lower-grid .panel-head { padding:18px 20px; }
-.trend-legend { display:flex; gap:15px; color:var(--muted); font-size:10px; flex-wrap:wrap; }
-.dot { display:inline-block; width:7px; height:7px; border-radius:3px; margin-right:6px; vertical-align:middle; }
-.dot.paid { background:var(--green-700); } .dot.refund { background:#d5996c; }
-.trend-plot { display:flex; gap:12px; padding-top:7px; }
-.y-axis { width:62px; height:218px; display:flex; flex-direction:column; justify-content:space-between; text-align:right; color:#95a097; font-size:9px; padding-bottom:20px; }
-.bars { flex:1; min-width:0; height:235px; display:flex; align-items:stretch; gap:min(12px,1.2vw); border-bottom:1px solid var(--line); padding-top:8px; }
-.column { flex:1; min-width:8px; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; position:relative; }
-.stack { display:flex; align-items:flex-end; justify-content:center; gap:2px; height:195px; width:100%; }
-.bar { min-height:2px; border-radius:5px 5px 2px 2px; }
-.bar.paid { width:min(16px,42%); background:linear-gradient(180deg,#34866a,#1a5e48); transition:height .4s; }
-.bar.refund { width:min(8px,25%); background:#d59b70; opacity:.85; min-height:2px; }
-.zero { width:35%; height:2px; background:#e5e4da; border-radius:2px; }
-.x-label { position:absolute; bottom:-21px; font-size:9px; color:#909a92; white-space:nowrap; }
-.column:hover .bar.paid { filter:brightness(1.12); }
-.metric-line { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; border-top:1px solid #efeee6; padding-top:16px; margin-top:16px; }
-.metric-line span { display:block; font-size:10px; color:var(--muted); margin-bottom:5px; } .metric-line b { font-family:Georgia,serif; font-size:19px; font-weight:500; }
-.channel-panel .panel-body { padding:20px; }
-.channel-row { margin-bottom:21px; }
-.channel-row-head { display:flex; justify-content:space-between; align-items:center; font-size:12px; margin-bottom:9px; }
-.channel-row-head span { font-weight:600; } .channel-row-head small { color:var(--muted); font-weight:400; margin-left:8px; font-size:10px; }
-.channel-row-head b { font-family:Georgia,serif; font-weight:500; font-size:15px; }
-.share-track { height:6px; background:#efeee5; border-radius:999px; overflow:hidden; }
-.share-fill { height:100%; border-radius:999px; transition:width .5s ease; }
-.share-caption { text-align:right; color:#929b93; font-size:9px; margin-top:5px; }
-.channel-foot { display:flex; justify-content:space-between; border-top:1px solid #efeee6; padding-top:13px; color:#929b93; font-size:10px; }
-.lower-grid { display:grid; grid-template-columns:1fr 1fr; gap:15px; margin-bottom:15px; }
-.status-list,.app-list { padding:18px 20px; }
-.status-row { display:flex; align-items:center; gap:9px; margin-bottom:15px; font-size:11px; }
-.status-row:last-child { margin-bottom:0; }
-.status-row .tag { flex:0 0 75px; justify-content:center; }
-.status-track { flex:1; height:5px; background:#efeee6; border-radius:99px; overflow:hidden; min-width:35px; }
-.status-fill { height:100%; border-radius:99px; background:#a8b6aa; }.status-fill.ok { background:var(--green-600); }.status-fill.warn { background:#c59a4e; }.status-fill.danger { background:#c67f73; }
-.status-row b { flex:0 0 34px; text-align:right; font-weight:600; } .status-row > span:last-child { flex:0 0 58px; text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
-.app-row { display:flex; justify-content:space-between; align-items:center; padding:11px 0; border-bottom:1px solid #f0eee6; }.app-row:last-child{border-bottom:0}
-.app-row b { display:block; font-size:12px; font-weight:650; } .app-row small { display:block; color:var(--muted); font-size:9px; margin-top:3px; }.app-numbers { text-align:right; }.app-numbers strong { font-family:Georgia,serif; font-size:15px; font-weight:500; }.app-numbers small { margin-top:2px; }
-.mini-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:130px; color:var(--muted); font-size:11px; text-align:center; gap:5px; }.mini-empty strong{color:var(--ink);font-size:12px}
-.small-link { font-size:11px; }
-.merchant-panel { margin-bottom:10px; }
-@media(max-width:1150px){.stats-grid{grid-template-columns:1fr}.lower-grid{grid-template-columns:1fr}}
-@media(max-width:650px){.trend-plot{gap:6px}.y-axis{width:42px;font-size:8px}.bars{gap:1.5px}.column{min-width:0}.x-label{font-size:8px}.metric-line{grid-template-columns:repeat(2,1fr)}.bar-divider{display:none}.range-label{flex-basis:100%}}
+.stats-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px; }
+.stats-filter__scope { margin-left: auto; color: var(--console-text-3); font-size: 12px; white-space: nowrap; }
+.stats-filter__range { color: var(--console-text-3); font-size: 12px; white-space: nowrap; }
+.stats-content { display: flex; min-height: 380px; flex-direction: column; gap: 16px; }
+.stats-state { flex: 1; }
+.stats-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.62fr); gap: 16px; align-items: stretch; }
+.stats-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 14px; color: var(--console-text-3); font-size: 11px; }
+.stats-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px; vertical-align: middle; }
+.stats-legend i.paid { background: #2563eb; }
+.stats-legend i.refund { background: #f59e0b; }
+.stats-trend__plot { display: flex; gap: 12px; padding-top: 4px; }
+.stats-trend__axis { display: flex; width: 62px; height: 218px; flex: 0 0 auto; flex-direction: column; justify-content: space-between; padding-bottom: 20px; color: var(--console-text-3); font-size: 10px; text-align: right; }
+.stats-trend__bars { display: flex; flex: 1; align-items: stretch; gap: min(12px, 1.2vw); min-width: 0; height: 235px; padding-top: 8px; border-bottom: 1px solid var(--console-border); }
+.stats-trend__column { position: relative; display: flex; min-width: 7px; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+.stats-trend__stack { display: flex; width: 100%; height: 195px; align-items: flex-end; justify-content: center; gap: 2px; }
+.stats-trend__paid, .stats-trend__refund { min-height: 2px; border-radius: 2px 2px 0 0; transition: height 0.35s ease; }
+.stats-trend__paid { width: min(18px, 44%); background: #2563eb; }
+.stats-trend__refund { width: min(9px, 25%); background: #f59e0b; }
+.stats-trend__zero { width: 36%; height: 2px; background: var(--console-border); }
+.stats-trend__column > span { position: absolute; bottom: -21px; color: var(--console-text-3); font-size: 10px; white-space: nowrap; }
+.stats-trend__metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--console-border); }
+.stats-trend__metrics span { display: block; margin-bottom: 5px; color: var(--console-text-3); font-size: 11px; }
+.stats-trend__metrics b { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stats-channel-row { margin-bottom: 20px; }
+.stats-channel-row__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-size: 12px; }
+.stats-channel-row__head span { font-weight: 600; }
+.stats-channel-row__head i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
+.stats-channel-row__head small { margin-left: 8px; color: var(--console-text-3); font-size: 11px; font-weight: 400; }
+.stats-channel-row__head b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.stats-share-track { height: 6px; overflow: hidden; background: #e2e8f0; border-radius: 3px; }
+.stats-share-track > div { height: 100%; border-radius: 3px; transition: width 0.35s ease; }
+.stats-share-caption { margin-top: 4px; color: var(--console-text-3); font-size: 10px; text-align: right; }
+.stats-channel-foot { display: flex; justify-content: space-between; padding-top: 12px; color: var(--console-text-3); font-size: 11px; border-top: 1px solid var(--console-border); }
+.stats-lower { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.stats-status-row { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; font-size: 12px; }
+.stats-status-row:last-child { margin-bottom: 0; }
+.stats-status-row .el-tag { width: 76px; justify-content: center; }
+.stats-status-track { flex: 1; min-width: 30px; height: 6px; overflow: hidden; background: #e2e8f0; border-radius: 3px; }
+.stats-status-fill { height: 100%; border-radius: 3px; background: #94a3b8; }
+.stats-status-fill.ok { background: #2563eb; }
+.stats-status-fill.warn { background: #f59e0b; }
+.stats-status-fill.danger { background: #ef4444; }
+.stats-status-row b { width: 46px; flex: 0 0 auto; font-weight: 600; text-align: right; }
+.stats-status-row > span:last-child { width: 68px; flex: 0 0 auto; color: var(--console-text-3); font-variant-numeric: tabular-nums; text-align: right; }
+.stats-app-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #eef2f7; }
+.stats-app-row:last-child { border-bottom: 0; }
+.stats-app-row b { display: block; font-size: 12px; font-weight: 600; }
+.stats-app-row small { display: block; margin-top: 2px; color: var(--console-text-3); font-size: 10px; }
+.stats-app-row__numbers { flex: 0 0 auto; text-align: right; }
+.stats-app-row__numbers strong { display: block; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 1150px) {
+  .stats-grid, .stats-lower { grid-template-columns: 1fr; }
+}
+@media (max-width: 800px) {
+  .stats-filter__scope { width: 100%; margin-left: 0; }
+  .stats-filter__range { width: 100%; white-space: normal; }
+}
+@media (max-width: 650px) {
+  .stats-legend { display: none; }
+  .stats-trend__axis { width: 44px; font-size: 9px; }
+  .stats-trend__bars { gap: 2px; }
+  .stats-trend__paid { width: 55%; }
+  .stats-trend__refund { width: 30%; }
+  .stats-trend__metrics { grid-template-columns: repeat(2, 1fr); }
+}
 </style>

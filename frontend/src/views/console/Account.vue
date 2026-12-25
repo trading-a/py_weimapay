@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
+import ConsolePageHeader from '../../components/ConsolePageHeader.vue'
 import { useAuthStore } from '../../stores/auth'
 import { fullDt } from '../../utils/format'
 
@@ -118,134 +119,122 @@ onMounted(fillProfile)
 </script>
 
 <template>
-  <div v-if="me">
-    <div class="page-head">
-      <div>
-        <span class="eyebrow">Personal account</span>
-        <h1>账号设置</h1>
-        <p>管理你的个人登录资料和密码。这里的修改只作用于当前账号，不影响所属商户的基础资料。</p>
-      </div>
-    </div>
+  <div v-if="me" class="console-page">
+    <ConsolePageHeader
+      title="账号设置"
+      description="管理你的个人登录资料和密码。这里的修改只作用于当前账号，不影响所属商户的基础资料。"
+    />
+
     <div class="account-grid">
       <div class="account-main">
-        <section class="panel">
-          <div class="panel-head"><div><h3>个人资料</h3><p>姓名用于商户控制台和成员列表展示</p></div></div>
-          <div class="panel-body">
-            <form class="form-grid" @submit.prevent="saveProfile">
-              <div class="field">
-                <label>姓名 / 昵称 *</label>
-                <input v-model="profile.display_name" class="field-input" maxlength="80" autocomplete="name" />
+        <section class="console-card">
+          <div class="console-card__head"><div><h3>个人资料</h3><p>姓名用于商户控制台和成员列表展示</p></div></div>
+          <form class="console-form-grid" @submit.prevent="saveProfile">
+            <div class="console-form-item">
+              <label>姓名 / 昵称 *</label>
+              <el-input v-model="profile.display_name" maxlength="80" autocomplete="name" />
+            </div>
+            <div class="console-form-item">
+              <label>登录邮箱 *</label>
+              <el-input
+                v-model="profile.email"
+                type="email"
+                autocomplete="email"
+                :disabled="isPlatformEntry"
+              />
+              <div class="console-hint">
+                {{ isPlatformEntry
+                  ? '平台管理入口账号的登录邮箱由平台后台维护，不能在此修改。'
+                  : '登录邮箱同时是登录账号；修改时需要验证当前密码，保存后下次请用新邮箱登录。' }}
               </div>
-              <div class="field">
-                <label>登录邮箱 *</label>
-                <input
-                  v-model="profile.email"
-                  class="field-input"
-                  type="email"
-                  autocomplete="email"
-                  :disabled="isPlatformEntry"
-                />
-                <div class="hint">
-                  {{ isPlatformEntry
-                    ? '平台管理入口账号的登录邮箱由平台后台维护，不能在此修改。'
-                    : '登录邮箱同时是登录账号；修改时需要验证当前密码，保存后下次请用新邮箱登录。' }}
-                </div>
-              </div>
-              <div v-if="!isPlatformEntry && emailChanged" class="field full">
-                <label>当前密码 *</label>
-                <input
-                  v-model="profile.current_password"
-                  class="field-input"
-                  type="password"
-                  autocomplete="current-password"
-                  placeholder="修改登录邮箱需要验证当前密码"
-                />
-              </div>
-              <div class="full form-actions">
-                <button class="btn btn-primary" :disabled="profileSaving">
-                  {{ profileSaving ? '保存中…' : '保存资料' }}
-                </button>
-              </div>
-            </form>
-          </div>
+            </div>
+            <div v-if="!isPlatformEntry && emailChanged" class="console-form-item full">
+              <label>当前密码 *</label>
+              <el-input
+                v-model="profile.current_password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="修改登录邮箱需要验证当前密码"
+              />
+            </div>
+            <div class="full console-form-actions">
+              <el-button type="primary" native-type="submit" :loading="profileSaving">{{ profileSaving ? '保存中…' : '保存资料' }}</el-button>
+            </div>
+          </form>
         </section>
 
-        <section class="panel">
-          <div class="panel-head"><div><h3>修改密码</h3><p>修改后，当前设备保持登录，其他设备上的会话会立即退出</p></div></div>
-          <div class="panel-body">
-            <form class="form-grid" @submit.prevent="savePassword">
-              <div class="field full">
-                <label>当前密码 *</label>
-                <input
-                  v-model="password.current_password"
-                  class="field-input"
-                  type="password"
-                  autocomplete="current-password"
-                />
-              </div>
-              <div class="field">
-                <label>新密码 *</label>
-                <input
-                  v-model="password.new_password"
-                  class="field-input"
-                  type="password"
-                  autocomplete="new-password"
-                />
-                <div class="hint">8–72 个字符，同时包含字母和数字</div>
-              </div>
-              <div class="field">
-                <label>确认新密码 *</label>
-                <input
-                  v-model="password.confirm_password"
-                  class="field-input"
-                  type="password"
-                  autocomplete="new-password"
-                />
-              </div>
-              <div class="full form-actions">
-                <button class="btn btn-primary" :disabled="passwordSaving">
-                  {{ passwordSaving ? '提交中…' : '修改密码' }}
-                </button>
-              </div>
-            </form>
-          </div>
+        <section class="console-card">
+          <div class="console-card__head"><div><h3>修改密码</h3><p>修改后，当前设备保持登录，其他设备上的会话会立即退出</p></div></div>
+          <form class="console-form-grid" @submit.prevent="savePassword">
+            <div class="console-form-item full">
+              <label>当前密码 *</label>
+              <el-input
+                v-model="password.current_password"
+                type="password"
+                autocomplete="current-password"
+              />
+            </div>
+            <div class="console-form-item">
+              <label>新密码 *</label>
+              <el-input
+                v-model="password.new_password"
+                type="password"
+                autocomplete="new-password"
+              />
+              <div class="console-hint">8–72 个字符，同时包含字母和数字</div>
+            </div>
+            <div class="console-form-item">
+              <label>确认新密码 *</label>
+              <el-input
+                v-model="password.confirm_password"
+                type="password"
+                autocomplete="new-password"
+              />
+            </div>
+            <div class="full console-form-actions">
+              <el-button type="primary" native-type="submit" :loading="passwordSaving">{{ passwordSaving ? '提交中…' : '修改密码' }}</el-button>
+            </div>
+          </form>
         </section>
       </div>
 
       <aside class="account-side">
-        <div class="panel">
-          <div class="panel-body account-summary">
-            <span class="summary-avatar">{{ initial }}</span>
-            <h3>{{ auth.displayName || '—' }}</h3>
-            <p>{{ me.user.email }}</p>
-            <div class="info-line"><span>注册时间</span><span>{{ fullDt(me.user.created_at) }}</span></div>
-            <div class="info-line"><span>最近登录</span><span>{{ fullDt(me.user.last_login_at) }}</span></div>
-            <div class="info-line"><span>所属商户</span><span>{{ me.memberships.length }} 家</span></div>
-            <div class="info-line"><span>当前身份</span><span>{{ roleLabel }}</span></div>
-            <p v-if="me.platform_admin_entry" class="summary-note">此账号同时用于进入独立平台运营后台；登录邮箱需要与平台员工账号一致，因此不能在此修改。</p>
+        <section class="console-card account-summary">
+          <span class="account-avatar">{{ initial }}</span>
+          <h3>{{ auth.displayName || '—' }}</h3>
+          <p>{{ me.user.email }}</p>
+          <div class="console-detail-list">
+            <div><span>注册时间</span><b>{{ fullDt(me.user.created_at) }}</b></div>
+            <div><span>最近登录</span><b>{{ fullDt(me.user.last_login_at) }}</b></div>
+            <div><span>所属商户</span><b>{{ me.memberships.length }} 家</b></div>
+            <div><span>当前身份</span><b>{{ roleLabel }}</b></div>
           </div>
-        </div>
-        <div class="callout info">
-          <span>i</span>
-          <div>商户名称、联系人等属于商户资料，由有权限的成员在“商户设置”中修改；这里只修改你个人的姓名、登录邮箱和密码。</div>
-        </div>
+          <p v-if="me.platform_admin_entry" class="account-note">此账号同时用于进入独立平台运营后台；登录邮箱需要与平台员工账号一致，因此不能在此修改。</p>
+        </section>
+        <el-alert
+          class="console-alert"
+          type="info"
+          :closable="false"
+          show-icon
+          title="商户名称、联系人等属于商户资料，由有权限的成员在“商户设置”中修改；这里只修改你个人的姓名、登录邮箱和密码。"
+        />
       </aside>
     </div>
   </div>
 </template>
 
 <style scoped>
-.account-grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr); gap:16px; align-items:start; }
-.account-main { display:flex; flex-direction:column; gap:16px; }
-.form-actions { display:flex; justify-content:flex-end; }
-.account-summary { text-align:center; }
-.summary-avatar { display:inline-grid; place-items:center; width:56px; height:56px; border-radius:16px; background:#e6d8c9; color:#29483b; font-weight:700; font-size:20px; }
-.account-summary h3 { font-family:var(--serif); font-size:21px; margin:12px 0 4px; }
-.account-summary > p { color:var(--muted); font-size:11px; margin:0 0 18px; word-break:break-all; }
-.info-line { display:flex; justify-content:space-between; gap:15px; padding:10px 0; font-size:11px; color:var(--muted); border-bottom:1px solid #f0efe7; text-align:left; }
-.info-line:last-child { border:0; }
-.info-line span:last-child { color:var(--ink); text-align:right; }
-.summary-note { margin:14px 0 0 !important; text-align:left; line-height:1.65; font-size:11px !important; color:var(--muted); }
-.field-input:disabled { background:#f2f1ea; color:var(--muted); cursor:not-allowed; }
-@media(max-width:900px){ .account-grid { grid-template-columns:1fr; } }
+.account-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.65fr); gap: 16px; align-items: start; }
+.account-main { display: flex; flex-direction: column; gap: 16px; }
+.account-summary { text-align: center; }
+.account-avatar { display: inline-grid; width: 54px; height: 54px; place-items: center; color: #fff; font-size: 20px; font-weight: 700; background: linear-gradient(135deg, #2563eb, #06b6d4); border-radius: 4px; }
+.account-summary h3 { margin: 12px 0 3px; font-size: 16px; }
+.account-summary > p { margin: 0 0 16px; color: var(--console-text-3); font-size: 12px; word-break: break-all; }
+.account-summary .console-detail-list { text-align: left; }
+.account-summary .console-detail-list b { max-width: 68%; word-break: break-word; }
+.account-note { margin: 14px 0 0 !important; color: var(--console-text-3) !important; font-size: 11px !important; line-height: 1.65; text-align: left; }
+.account-side { display: flex; flex-direction: column; gap: 14px; }
+@media (max-width: 900px) {
+  .account-grid { grid-template-columns: 1fr; }
+}
 </style>

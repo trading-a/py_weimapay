@@ -1,81 +1,216 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
+import ConsolePageHeader from '../../components/ConsolePageHeader.vue'
+import ConsolePagination from '../../components/ConsolePagination.vue'
 import { useScopedLoader } from '../../composables/useScopedLoader'
-import { channelName, dt, money, paymentStatus, statusClass } from '../../utils/format'
+import { channelName, dt, money, paymentStatus, statusTagType } from '../../utils/format'
 
 const router = useRouter()
-const loading = ref(false)
+const loading = ref(true)
+const loaded = ref(false)
+const loadFailed = ref(false)
 const items = ref<any[]>([])
 const total = ref(0)
-const filters = reactive({ q: '', status: '', channel: '', date_from: '', date_to: '' })
+const filters = reactive({ q: '', status: '', channel: '' })
+const dateRange = ref<[string, string] | null>(null)
 const page = ref(1)
 const pageSize = ref(20)
+const channels = ref<any[]>([])
+const fallbackChannels = [
+  { code: 'wechat_qr', display_name: '微信支付' },
+  { code: 'alipay_qr', display_name: '支付宝' },
+]
+const channelOptions = computed(() => channels.value.length ? channels.value : fallbackChannels)
+let requestSeq = 0
 
-async function load() {
-  loading.value = true
-  try {
-    const params: any = { page: page.value, page_size: pageSize.value, ...scope.scopeParams }
-    Object.entries(filters).forEach(([k, v]) => { if (v) params[k] = v })
-    const res = await http.get('/console/payments', { params }) as any
-    items.value = res.items
-    total.value = res.total
-  } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
+function channelTag(code: string) {
+  if (code === 'alipay_qr') return 'primary'
+  if (code === 'wechat_qr' || code === 'wechat') return 'success'
+  return 'info'
 }
 
-function search() { page.value = 1; load() }
-function reset() { Object.assign(filters, { q: '', status: '', channel: '', date_from: '', date_to: '' }); page.value = 1; load() }
-function changePage(value: number) { page.value = value; load() }
-function go(id: number) { router.push(`/console/payments/${id}`) }
-const scope = useScopedLoader(load)
+async function load() {
+  const seq = ++requestSeq
+  loading.value = true
+  loadFailed.value = false
+  try {
+    const params: Record<string, unknown> = {
+      page: page.value,
+      page_size: pageSize.value,
+      ...scope.scopeParams,
+    }
+    if (filters.q.trim()) params.q = filters.q.trim()
+    if (filters.status) params.status = filters.status
+    if (filters.channel) params.channel = filters.channel
+    if (dateRange.value?.[0]) params.date_from = dateRange.value[0]
+    if (dateRange.value?.[1]) params.date_to = dateRange.value[1]
+    const res = await http.get('/console/payments', { params }) as any
+    if (seq !== requestSeq) return
+    items.value = res.items || []
+    total.value = res.total || 0
+    loaded.value = true
+  } catch (e) {
+    if (seq !== requestSeq) return
+    if (!loaded.value) loadFailed.value = true
+    ElMessage.error((e as Error).message)
+  } finally {
+    if (seq === requestSeq) loading.value = false
+  }
+}
+
+async function loadChannels() {
+  try {
+    const res = await http.get('/console/channels') as any
+    channels.value = res.items || []
+  } catch { /* 渠道列表读取失败时保留内置选项 */ }
+}
+
+function search() {
+  page.value = 1
+  void load()
+}
+
+function reset() {
+  Object.assign(filters, { q: '', status: '', channel: '' })
+  dateRange.value = null
+  search()
+}
+
+function changePage() {
+  void load()
+}
+
+function go(id: number) {
+  router.push(`/console/payments/${id}`)
+}
+
+const scope = useScopedLoader(async () => {
+  page.value = 1
+  await load()
+})
+onMounted(() => { void loadChannels() })
 </script>
 
 <template>
-  <div>
-    <div class="page-head">
-      <div><span class="eyebrow">Payments ledger</span><h1>支付订单</h1><p>当前范围：{{ scope.scopeLabel }}。每一笔订单都保留原始金额、支付方式、通知状态和退款记录，只有已支付状态计入成功收款。</p></div>
-    </div>
-    <section class="panel">
-      <div class="toolbar">
-        <form class="filters" @submit.prevent="search">
-          <div class="search-input"><input v-model="filters.q" placeholder="订单号、商户订单号或支付单号" /></div>
-          <select v-model="filters.status" class="field-select" style="width:132px" @change="search">
-            <option value="">全部状态</option>
-            <option v-for="(label, key) in paymentStatus" :key="key" :value="key">{{ label }}</option>
-          </select>
-          <select v-model="filters.channel" class="field-select" style="width:130px" @change="search">
-            <option value="">全部渠道</option><option value="wechat_qr">微信支付</option><option value="alipay_qr">支付宝</option>
-          </select>
-          <input v-model="filters.date_from" class="field-input" type="date" style="width:132px" aria-label="开始日期" @change="search" />
-          <span class="muted" style="font-size:11px">至</span>
-          <input v-model="filters.date_to" class="field-input" type="date" style="width:132px" aria-label="结束日期" @change="search" />
-          <button class="btn btn-primary btn-sm">筛选</button>
-          <button type="button" class="btn btn-quiet btn-sm" @click="reset">重置</button>
-        </form>
-        <span class="spacer"></span><span class="muted" style="font-size:11px">共 {{ total }} 笔</span>
+  <div class="console-page">
+    <ConsolePageHeader
+      title="支付订单"
+      :description="`当前范围：${scope.scopeLabel}。查看每笔订单的金额、支付渠道、状态与退款情况，只有已支付状态计入成功收款。`"
+    />
+
+    <form class="console-search-panel" @submit.prevent="search">
+      <div class="console-search-fields">
+        <el-input
+          v-model="filters.q"
+          class="console-search-keyword"
+          clearable
+          placeholder="订单号、商户订单号或支付单号"
+          @clear="search"
+          @keyup.enter="search"
+        />
+        <el-select v-model="filters.status" placeholder="全部状态" clearable @change="search">
+          <el-option v-for="(label, key) in paymentStatus" :key="key" :label="label" :value="key" />
+        </el-select>
+        <el-select v-model="filters.channel" placeholder="全部渠道" clearable @change="search">
+          <el-option v-for="item in channelOptions" :key="item.code" :label="item.display_name" :value="item.code" />
+        </el-select>
+        <el-date-picker
+          v-model="dateRange"
+          class="console-search-date"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          unlink-panels
+          @change="search"
+        />
       </div>
-      <div class="data-table-wrap">
-        <table class="data-table" v-loading="loading">
-          <thead><tr><th>支付单 / 商户订单</th><th>应用与渠道</th><th>金额</th><th>已退</th><th>状态</th><th>创建时间</th><th></th></tr></thead>
-          <tbody>
-            <tr v-for="p in items" :key="p.id" class="clickable" @click="go(p.id)">
-              <td><b class="mono" style="font-size:12px">{{ p.order_no }}</b><span class="cell-sub">{{ p.merchant_order_no }}</span></td>
-              <td><b style="font-weight:600">{{ p.app_name }}</b><span class="cell-sub">{{ channelName(p.channel) }} · {{ p.merchant_name }}</span></td>
-              <td class="num strong">{{ money(p.amount) }}</td>
-              <td class="num muted">{{ p.refunded_amount ? money(p.refunded_amount) : '—' }}</td>
-              <td><span class="tag" :class="statusClass(p.status)">{{ paymentStatus[p.status] || p.status }}</span></td>
-              <td class="muted">{{ dt(p.created_at) }}<span class="cell-sub">更新 {{ dt(p.updated_at) }}</span></td>
-              <td style="text-align:right;color:#95a097">→</td>
-            </tr>
-            <tr v-if="!loading && !items.length"><td colspan="7"><div class="empty"><strong>没有符合条件的订单</strong>当前范围为“{{ scope.scopeLabel }}”，可调整筛选条件、日期范围或应用视角。</div></td></tr>
-          </tbody>
-        </table>
+      <div class="console-search-actions">
+        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button @click="reset">重置</el-button>
       </div>
-      <div v-if="total > pageSize" class="pagination-wrap"><el-pagination background layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="changePage" /></div>
+      <span class="console-search-note">{{ loading && !loaded ? '正在加载…' : `共 ${total} 笔` }}</span>
+    </form>
+
+    <section class="console-table-panel">
+      <div class="console-table-toolbar">
+        <div class="console-table-toolbar__left">
+          <span class="console-table-meta">支付订单列表</span>
+        </div>
+        <div class="console-table-toolbar__right">
+          <span class="console-table-meta">{{ loading && !loaded ? '正在加载…' : `当前显示 ${items.length} 笔` }}</span>
+        </div>
+      </div>
+      <el-table
+        v-loading="loading"
+        element-loading-text="正在加载支付订单…"
+        :data="items"
+        row-key="id"
+        class="console-clickable-table"
+        @row-click="(row: any) => go(row.id)"
+      >
+        <el-table-column label="支付单号 / 商户订单号" min-width="230">
+          <template #default="{ row }">
+            <span class="console-mono" style="font-weight: 600">{{ row.order_no }}</span>
+            <span class="console-cell-sub console-mono">{{ row.merchant_order_no || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="应用" min-width="150">
+          <template #default="{ row }">
+            <span>{{ row.app_name }}</span>
+            <span class="console-cell-sub">{{ row.merchant_name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="支付渠道" width="112">
+          <template #default="{ row }">
+            <el-tag :type="channelTag(row.channel)" size="small" effect="plain">{{ channelName(row.channel) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="订单金额" width="126" align="right" header-align="right" class-name="console-numeric-column">
+          <template #default="{ row }"><b class="console-number">{{ money(row.amount) }}</b></template>
+        </el-table-column>
+        <el-table-column label="已退金额" width="126" align="right" header-align="right" class-name="console-numeric-column">
+          <template #default="{ row }">
+            <span class="console-number" :class="{ 'console-muted': !row.refunded_amount }">{{ row.refunded_amount ? money(row.refunded_amount) : '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="支付状态" width="108">
+          <template #default="{ row }">
+            <el-tag :type="statusTagType(row.status)" size="small">{{ paymentStatus[row.status] || row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="创建时间" width="168">
+          <template #default="{ row }"><span class="console-muted">{{ dt(row.created_at) }}</span></template>
+        </el-table-column>
+        <el-table-column label="支付时间" width="168">
+          <template #default="{ row }">
+            <span v-if="row.paid_at" class="console-muted">{{ dt(row.paid_at) }}</span>
+            <span v-else class="console-muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="78" fixed="right" align="center" class-name="console-table-actions">
+          <template #default="{ row }">
+            <el-button link type="primary" @click.stop="go(row.id)">查看</el-button>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <div v-if="loading" class="console-empty console-empty--small"></div>
+          <div v-else-if="loadFailed" class="console-empty">
+            <strong>支付订单加载失败</strong>
+            <span>请检查网络或稍后重试。</span>
+            <el-button type="primary" plain size="small" @click="load">重新加载</el-button>
+          </div>
+          <div v-else class="console-empty">
+            <strong>没有符合条件的订单</strong>
+            <span>当前范围为“{{ scope.scopeLabel }}”，可调整筛选条件、日期范围或应用视角。</span>
+          </div>
+        </template>
+      </el-table>
+      <ConsolePagination v-if="loaded && !loadFailed" v-model:page="page" v-model:page-size="pageSize" :total="total" @change="changePage" />
     </section>
   </div>
 </template>
-
-<style scoped>.pagination-wrap { display:flex; justify-content:center; padding:18px; border-top:1px solid var(--line); }</style>

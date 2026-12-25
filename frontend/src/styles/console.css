@@ -1,0 +1,588 @@
+/* Theme shared by the merchant console and its teleported Element Plus overlays. */
+.console-shell,
+.console-dialog,
+.console-drawer,
+.console-popper,
+.console-message-box {
+  --console-primary: #2563eb;
+  --console-primary-soft: rgba(37, 99, 235, 0.1);
+  --console-bg: #f1f5f9;
+  --console-panel: #ffffff;
+  --console-panel-2: #f8fafc;
+  --console-border: #e2e8f0;
+  --console-text-1: #0f172a;
+  --console-text-2: #475569;
+  --console-text-3: #64748b;
+  --console-hover: #f1f5f9;
+  --console-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  --console-radius: 4px;
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #5b8def;
+  --el-color-primary-light-5: #8fb0f5;
+  --el-color-primary-light-7: #bfd2fa;
+  --el-color-primary-light-8: #d6e2fc;
+  --el-color-primary-light-9: #eaf2ff;
+  --el-color-primary-dark-2: #1d4ed8;
+  --el-border-radius-base: 4px;
+  --el-font-size-base: 13px;
+  --el-font-family: "Inter", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+}
+
+.console-page {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.console-page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.console-page-header__content {
+  min-width: 0;
+}
+
+.console-page-header h2 {
+  margin: 0;
+  color: var(--console-text-1);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+
+.console-page-header p {
+  max-width: 900px;
+  margin: 5px 0 0;
+  color: var(--console-text-3);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.console-page-header__actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.console-search-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--console-panel);
+  border: 1px solid var(--console-border);
+  border-radius: var(--console-radius);
+}
+
+.console-search-fields {
+  display: flex;
+  flex: 1 1 600px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.console-search-fields .el-input,
+.console-search-fields .el-select {
+  width: 180px;
+}
+
+.console-search-fields .console-search-keyword {
+  width: 280px;
+}
+
+.console-search-fields .console-search-date {
+  width: 290px;
+}
+
+.console-search-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-search-note {
+  margin-left: auto;
+  color: var(--console-text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.console-table-panel {
+  min-width: 0;
+  padding: 16px;
+  background: var(--console-panel);
+  border: 1px solid var(--console-border);
+  border-radius: var(--console-radius);
+  box-shadow: var(--console-shadow);
+}
+
+.console-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.console-table-toolbar__left,
+.console-table-toolbar__right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-table-meta {
+  color: var(--console-text-3);
+  font-size: 12px;
+}
+
+.console-card {
+  min-width: 0;
+  padding: 16px;
+  background: var(--console-panel);
+  border: 1px solid var(--console-border);
+  border-radius: var(--console-radius);
+  box-shadow: var(--console-shadow);
+}
+
+.console-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.console-card__head h3 {
+  margin: 0;
+  color: var(--console-text-1);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.console-card__head p {
+  margin: 4px 0 0;
+  color: var(--console-text-3);
+  font-size: 12px;
+}
+
+.console-card__body {
+  min-width: 0;
+}
+
+.console-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.console-metrics--five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.console-metric {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 112px;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px;
+  overflow: hidden;
+  background: var(--console-panel);
+  border: 1px solid var(--console-border);
+  border-radius: var(--console-radius);
+  box-shadow: var(--console-shadow);
+}
+
+.console-metric::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: 100%;
+  background: #93c5fd;
+  content: "";
+}
+
+.console-metric--primary::before {
+  background: var(--console-primary);
+}
+
+.console-metric--warning::before {
+  background: #f59e0b;
+}
+
+.console-metric__label {
+  color: var(--console-text-3);
+  font-size: 12px;
+}
+
+.console-metric__value {
+  margin-top: 10px;
+  color: var(--console-text-1);
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.console-metric__sub {
+  margin-top: 6px;
+  color: var(--console-text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.console-muted {
+  color: var(--console-text-3);
+}
+
+.console-mono {
+  font-family: "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+}
+
+.console-number {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.console-cell-sub {
+  display: block;
+  margin-top: 3px;
+  color: var(--console-text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.console-empty {
+  display: flex;
+  min-height: 180px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  color: var(--console-text-3);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.console-empty strong {
+  color: var(--console-text-1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.console-empty--small {
+  min-height: 120px;
+  padding: 16px;
+}
+
+.console-loading-text {
+  color: var(--console-text-3);
+  font-size: 12px;
+}
+
+.console-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 18px;
+}
+
+.console-form-grid .full {
+  grid-column: 1 / -1;
+}
+
+.console-form-item {
+  min-width: 0;
+}
+
+.console-form-item > label,
+.console-form-item > .console-form-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--console-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.console-hint {
+  margin-top: 5px;
+  color: var(--console-text-3);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.console-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.console-form-section {
+  grid-column: 1 / -1;
+  padding-top: 14px;
+  color: var(--console-text-1);
+  font-size: 13px;
+  font-weight: 700;
+  border-top: 1px solid var(--console-border);
+}
+
+.console-detail-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  color: var(--console-text-3);
+  font-size: 12px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.console-detail-list > div:last-child {
+  border-bottom: 0;
+}
+
+.console-detail-list b {
+  color: var(--console-text-1);
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Element Plus table: compact, aligned and consistent with the admin console. */
+.console-shell .el-table,
+.console-dialog .el-table,
+.console-drawer .el-table {
+  --el-table-border-color: var(--console-border);
+  --el-table-header-bg-color: var(--console-panel-2);
+  --el-table-row-hover-bg-color: var(--console-hover);
+  --el-table-bg-color: var(--console-panel);
+  --el-table-tr-bg-color: var(--console-panel);
+  --el-table-text-color: var(--console-text-1);
+  --el-table-header-text-color: var(--console-text-2);
+  border-radius: var(--console-radius);
+}
+
+.console-shell .el-table th.el-table__cell,
+.console-dialog .el-table th.el-table__cell,
+.console-drawer .el-table th.el-table__cell {
+  background: var(--console-panel-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.console-shell .el-table .cell,
+.console-dialog .el-table .cell,
+.console-drawer .el-table .cell {
+  line-height: 1.5;
+}
+
+.console-shell .el-table .console-table-actions .cell,
+.console-dialog .el-table .console-table-actions .cell,
+.console-drawer .el-table .console-table-actions .cell {
+  white-space: nowrap;
+}
+
+.console-shell .el-table .console-table-actions .el-button,
+.console-dialog .el-table .console-table-actions .el-button,
+.console-drawer .el-table .console-table-actions .el-button {
+  padding-right: 6px;
+  padding-left: 6px;
+}
+
+.console-shell .el-table .console-table-actions .el-button + .el-button,
+.console-dialog .el-table .console-table-actions .el-button + .el-button,
+.console-drawer .el-table .console-table-actions .el-button + .el-button {
+  margin-left: 4px;
+}
+
+.console-table-panel .el-table__body-wrapper,
+.console-table-panel .el-table__empty-block {
+  min-height: 180px;
+}
+
+.console-table-panel .el-table__empty-text {
+  width: 100%;
+  line-height: 1.6;
+}
+
+.console-clickable-table .el-table__row {
+  cursor: pointer;
+}
+
+.console-numeric-column .cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.console-dialog {
+  border-radius: var(--console-radius);
+  --el-dialog-padding-primary: 18px;
+}
+
+.console-dialog .el-dialog__header {
+  padding-bottom: 10px;
+}
+
+.console-dialog .el-dialog__title {
+  color: var(--console-text-1);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.console-dialog .el-dialog__body {
+  color: var(--console-text-2);
+}
+
+.console-drawer .el-drawer__header {
+  margin-bottom: 0;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--console-border);
+  color: var(--console-text-1);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.console-drawer .el-drawer__body {
+  padding: 18px 20px 24px;
+}
+
+.console-popper.el-popper {
+  border-color: var(--console-border);
+  border-radius: var(--console-radius);
+}
+
+.console-menu-popper.el-popper {
+  overflow: hidden;
+  background: #0f172a;
+  border: 0;
+  border-radius: var(--console-radius);
+}
+
+.console-menu-popper .el-menu {
+  background: #0f172a;
+  border-right: 0;
+  --el-menu-bg-color: #0f172a;
+  --el-menu-text-color: #cbd5e1;
+  --el-menu-active-color: #fff;
+  --el-menu-hover-bg-color: rgba(148, 163, 184, 0.16);
+}
+
+.console-menu-popper .el-menu-item {
+  height: 38px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 38px;
+}
+
+.console-menu-popper .el-menu-item.is-active {
+  background: rgba(37, 99, 235, 0.9) !important;
+}
+
+.console-message-box {
+  border-radius: var(--console-radius);
+}
+
+.console-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 16px;
+  overflow-x: auto;
+}
+
+.console-pagination .el-pagination {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  justify-content: flex-end;
+}
+
+.console-alert {
+  margin: 0;
+}
+
+@media (max-width: 1100px) {
+  .console-metrics--five {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .console-search-panel {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .console-search-fields {
+    flex-basis: auto;
+  }
+
+  .console-search-fields .el-input,
+  .console-search-fields .el-select,
+  .console-search-fields .console-search-keyword,
+  .console-search-fields .console-search-date {
+    width: 100%;
+  }
+
+  .console-search-actions {
+    justify-content: flex-start;
+  }
+
+  .console-search-note {
+    margin-left: 0;
+    white-space: normal;
+  }
+
+  .console-metrics,
+  .console-metrics--five {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .console-page-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .console-page-header__actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 600px) {
+  .console-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console-metrics,
+  .console-metrics--five {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console-table-panel {
+    padding: 12px;
+  }
+
+  .console-pagination {
+    justify-content: flex-start;
+  }
+
+  .console-pagination .el-pagination {
+    justify-content: flex-start;
+  }
+}

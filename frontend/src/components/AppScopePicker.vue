@@ -19,6 +19,7 @@ onMounted(() => { scope.ensureLoaded() })
       :loading="!scope.ready"
       size="small"
       class="app-scope-select"
+      popper-class="console-popper"
       aria-label="应用视角"
       placeholder="全部应用"
       @change="change"
@@ -31,24 +32,59 @@ onMounted(() => { scope.ensureLoaded() })
         :value="app.public_id"
       />
     </el-select>
-    <button
+    <el-button
       v-if="scope.selectedPublicId"
-      type="button"
+      link
+      type="primary"
+      size="small"
       class="app-scope-clear"
       @click="scope.clear()"
-    >全部</button>
+    >全部应用</el-button>
   </div>
 </template>
 
 <style scoped>
-.app-scope-picker { display:flex; align-items:center; gap:8px; margin-left:12px; padding:5px 8px 5px 11px; border:1px solid #deddd3; border-radius:10px; background:#fbfaf4; }
-.app-scope-picker.scoped { border-color:#bed0c0; background:#eef5ed; }
-.app-scope-label { color:#76837a; font-size:10px; font-weight:650; white-space:nowrap; }
-.app-scope-select { width:170px; }
-.app-scope-select :deep(.el-select__wrapper) { min-height:26px; padding:0 24px 0 8px; background:transparent; box-shadow:none !important; font-size:12px; font-weight:600; }
-.app-scope-select :deep(.el-select__placeholder) { color:#244c3c; }
-.app-scope-clear { border:0; background:transparent; color:#6d8172; cursor:pointer; font-size:10px; padding:2px 3px; }
-.app-scope-clear:hover { color:#1d5f46; }
-@media(max-width:1100px) { .app-scope-picker { margin-left:0; } }
-@media(max-width:720px) { .app-scope-label { display:none; } .app-scope-select { width:135px; } }
+.app-scope-picker {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 10px;
+  border: 1px solid var(--console-border, #e2e8f0);
+  border-radius: 4px;
+  background: var(--console-panel-2, #f8fafc);
+}
+.app-scope-picker.scoped {
+  border-color: #bfd2fa;
+  background: #eff6ff;
+}
+.app-scope-label {
+  color: var(--console-text-3, #64748b);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.app-scope-select {
+  width: 170px;
+}
+.app-scope-select :deep(.el-select__wrapper) {
+  min-height: 26px;
+  padding: 0 24px 0 4px;
+  background: transparent;
+  box-shadow: none !important;
+  font-size: 12px;
+  font-weight: 600;
+}
+.app-scope-clear {
+  padding: 0;
+  font-size: 11px;
+}
+@media (max-width: 1100px) {
+  .app-scope-label { display: none; }
+  .app-scope-select { width: 140px; }
+}
+@media (max-width: 720px) {
+  .app-scope-picker { padding-left: 6px; }
+  .app-scope-select { width: 116px; }
+  .app-scope-clear { display: none; }
+}
 </style>

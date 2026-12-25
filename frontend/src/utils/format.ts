@@ -66,6 +66,14 @@ export function statusClass(status: string): string {
   return 'neutral'
 }
 
+export function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' {
+  const tone = statusClass(status)
+  if (tone === 'ok') return 'success'
+  if (tone === 'warn') return 'warning'
+  if (tone === 'danger') return 'danger'
+  return 'info'
+}
+
 export function channelName(code: string | null | undefined): string {
   return ({ wechat_qr: '微信支付', alipay_qr: '支付宝', wechat: '微信支付', alipay: '支付宝', unknown: '未知渠道' } as Record<string, string>)[code || ''] || code || '—'
 }
