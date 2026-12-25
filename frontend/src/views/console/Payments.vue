@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
 import ConsolePageHeader from '../../components/ConsolePageHeader.vue'
@@ -9,12 +9,14 @@ import { useScopedLoader } from '../../composables/useScopedLoader'
 import { channelName, dt, money, paymentStatus, statusTagType } from '../../utils/format'
 
 const router = useRouter()
+const route = useRoute()
 const loading = ref(true)
 const loaded = ref(false)
 const loadFailed = ref(false)
 const items = ref<any[]>([])
 const total = ref(0)
 const filters = reactive({ q: '', status: '', channel: '' })
+const qrcodePublicId = ref(typeof route.query.qrcode_public_id === 'string' ? route.query.qrcode_public_id : '')
 const dateRange = ref<[string, string] | null>(null)
 const page = ref(1)
 const pageSize = ref(20)
@@ -45,6 +47,7 @@ async function load() {
     if (filters.q.trim()) params.q = filters.q.trim()
     if (filters.status) params.status = filters.status
     if (filters.channel) params.channel = filters.channel
+    if (qrcodePublicId.value) params.qrcode_public_id = qrcodePublicId.value
     if (dateRange.value?.[0]) params.date_from = dateRange.value[0]
     if (dateRange.value?.[1]) params.date_to = dateRange.value[1]
     const res = await http.get('/console/payments', { params }) as any
@@ -76,6 +79,18 @@ function search() {
 function reset() {
   Object.assign(filters, { q: '', status: '', channel: '' })
   dateRange.value = null
+  qrcodePublicId.value = ''
+  if (route.query.qrcode_public_id) {
+    void router.replace({ query: { ...route.query, qrcode_public_id: undefined } })
+  }
+  search()
+}
+
+function clearQrcodeFilter() {
+  qrcodePublicId.value = ''
+  if (route.query.qrcode_public_id) {
+    void router.replace({ query: { ...route.query, qrcode_public_id: undefined } })
+  }
   search()
 }
 
@@ -135,6 +150,10 @@ onMounted(() => { void loadChannels() })
       </div>
       <span class="console-search-note">{{ loading && !loaded ? '正在加载…' : `共 ${total} 笔` }}</span>
     </form>
+    <div v-if="qrcodePublicId" class="qr-filter-chip" style="display:flex;align-items:center;gap:8px;margin:-4px 0 12px;padding:8px 12px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;color:#1e40af;font-size:12px">
+      当前按收款二维码筛选：<code class="console-mono">{{ qrcodePublicId }}</code>
+      <el-button link type="primary" @click="clearQrcodeFilter">清除筛选</el-button>
+    </div>
 
     <section class="console-table-panel">
       <div class="console-table-toolbar">

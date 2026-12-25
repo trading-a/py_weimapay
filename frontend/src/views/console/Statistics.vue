@@ -1,28 +1,85 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../../api/http'
 import ConsolePageHeader from '../../components/ConsolePageHeader.vue'
 import { useScopedLoader } from '../../composables/useScopedLoader'
-import { money, paymentStatus, statusClass, statusTagType, timezoneLabel } from '../../utils/format'
+import { channelName, dt, money, paymentStatus, statusClass, statusTagType, timezoneLabel } from '../../utils/format'
 
+const router = useRouter()
 const data = ref<any>(null)
 const loading = ref(true)
 const loadFailed = ref(false)
 const channels = ref<any[]>([])
 const filters = reactive({ days: 30, channel: '' })
+const qrSearch = ref('')
+const qrSort = ref<'paid_amount' | 'paid_count' | 'refund_amount' | 'net_amount'>('paid_amount')
+const idleExpanded = ref(false)
+const qrDetail = reactive<any>({ visible: false, row: null, loading: false, items: [], error: '' })
 const periods = [7, 14, 30, 90]
 let requestSeq = 0
 
 const maxDaily = computed(() => Math.max(1, ...(data.value?.daily || []).map((d: any) => Math.max(d.paid_amount, d.refund_amount))))
 const channelColors = ['#2563eb', '#0ea5e9', '#14b8a6', '#f59e0b', '#6366f1', '#64748b']
 const statusLabel = (status: string) => paymentStatus[status] || status
+const qrStatusLabel = (status: string) => ({ active: '生效中', disabled: '已停用', deleted: '已删除' }[status] || status)
+const qrStatusTagType = (status: string) => ({ active: 'success', disabled: 'info', deleted: 'warning' }[status] || 'info')
 const chartSummary = computed(() => {
   const daily = data.value?.daily || []
   const paid = daily.reduce((sum: number, d: any) => sum + d.paid_amount, 0)
   const refund = daily.reduce((sum: number, d: any) => sum + d.refund_amount, 0)
   return { paid, refund }
 })
+const filteredQrcodes = computed(() => {
+  const term = qrSearch.value.trim().toLowerCase()
+  const list = [...(data.value?.qrcodes || [])].filter((row: any) => {
+    if (!term) return true
+    return String(row.qrcode_name || '').toLowerCase().includes(term) || String(row.qrcode_public_id || '').toLowerCase().includes(term)
+  })
+  const key = qrSort.value
+  return list.sort((a: any, b: any) => {
+    if (b[key] !== a[key]) return b[key] - a[key]
+    if (b.paid_amount !== a.paid_amount) return b.paid_amount - a.paid_amount
+    return String(a.qrcode_name).localeCompare(String(b.qrcode_name))
+  })
+})
+const miniTrend = (row: any) => (row.trend || []).slice(-14)
+const miniTrendMax = (row: any) => Math.max(1, ...miniTrend(row))
+const detailTrendMax = computed(() => Math.max(1, ...(qrDetail.row?.trend || [])))
+
+function openQrDetail(row: any) {
+  qrDetail.visible = true
+  qrDetail.row = row
+  qrDetail.items = []
+  qrDetail.error = ''
+  qrDetail.loading = true
+  const params: any = {
+    page: 1,
+    page_size: 5,
+    qrcode_public_id: row.qrcode_public_id,
+    ...scope.scopeParams,
+  }
+  if (data.value?.range?.from) params.date_from = data.value.range.from
+  if (data.value?.range?.to) params.date_to = data.value.range.to
+  http.get('/console/payments', { params })
+    .then((res: any) => {
+      if (qrDetail.row?.qrcode_public_id !== row.qrcode_public_id) return
+      qrDetail.items = res.items || []
+    })
+    .catch((e: any) => {
+      if (qrDetail.row?.qrcode_public_id !== row.qrcode_public_id) return
+      qrDetail.error = e?.message || '最近订单加载失败'
+    })
+    .finally(() => {
+      if (qrDetail.row?.qrcode_public_id === row.qrcode_public_id) qrDetail.loading = false
+    })
+}
+
+function viewQrOrders(qrcodePublicId: string) {
+  qrDetail.visible = false
+  router.push({ path: '/console/payments', query: { qrcode_public_id: qrcodePublicId } })
+}
 
 async function load() {
   const seq = ++requestSeq
@@ -157,6 +214,121 @@ onMounted(async () => {
           </section>
         </div>
 
+        <section class="console-card stats-qrcodes">
+          <div class="console-card__head stats-qrcodes__head">
+            <div>
+              <h3>收款二维码表现</h3>
+              <p>按支付单归属统计成功收款与退款；退款按原支付单归属二维码，已删除码保留历史名称。</p>
+            </div>
+            <div class="stats-qrcodes__tools">
+              <el-input v-model="qrSearch" clearable placeholder="搜索二维码名称或 ID" style="width: 220px" />
+              <el-select v-model="qrSort" style="width: 160px">
+                <el-option label="按成功收款排序" value="paid_amount" />
+                <el-option label="按成功笔数排序" value="paid_count" />
+                <el-option label="按退款金额排序" value="refund_amount" />
+                <el-option label="按净收款排序" value="net_amount" />
+              </el-select>
+            </div>
+          </div>
+
+          <div v-if="data.qrcodes.length" class="stats-qr-summary">
+            <span class="stats-qr-chip">本期有收款二维码 <b>{{ data.qrcodes.length }}</b> 个</span>
+            <span class="stats-qr-chip">第一名 <b>{{ data.qrcodes[0].qrcode_name }}</b> · {{ money(data.qrcodes[0].paid_amount) }}</span>
+            <span v-if="data.qrcode_other.paid_amount || data.qrcode_other.refund_amount" class="stats-qr-chip stats-qr-chip--other">其他/未关联 <b>{{ money(data.qrcode_other.paid_amount) }}</b></span>
+          </div>
+
+          <el-table
+            v-if="filteredQrcodes.length"
+            :data="filteredQrcodes"
+            class="stats-qr-table"
+            max-height="420"
+            @row-click="openQrDetail"
+          >
+            <el-table-column label="收款二维码" min-width="220">
+              <template #default="{ row }">
+                <div class="stats-qr-name">
+                  {{ row.qrcode_name }}
+                  <el-tag :type="qrStatusTagType(row.qrcode_status)" size="small" effect="plain">{{ qrStatusLabel(row.qrcode_status) }}</el-tag>
+                </div>
+                <div class="stats-qr-sub"><code>{{ row.qrcode_public_id }}</code> · {{ channelName(row.channel) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="成功笔数" width="90" align="right">
+              <template #default="{ row }">{{ row.paid_count }} 笔</template>
+            </el-table-column>
+            <el-table-column label="成功收款" width="120" align="right">
+              <template #default="{ row }"><b>{{ money(row.paid_amount) }}</b></template>
+            </el-table-column>
+            <el-table-column label="已退款" width="100" align="right">
+              <template #default="{ row }">{{ row.refund_amount ? money(row.refund_amount) : '—' }}</template>
+            </el-table-column>
+            <el-table-column label="净收款" width="120" align="right">
+              <template #default="{ row }">{{ money(row.net_amount) }}</template>
+            </el-table-column>
+            <el-table-column label="客单价" width="100" align="right">
+              <template #default="{ row }">{{ money(row.average_ticket) }}</template>
+            </el-table-column>
+            <el-table-column label="占比" width="150">
+              <template #default="{ row }">
+                <div class="stats-qr-share">
+                  <div class="stats-qr-share__track"><div :style="{ width: Math.max(2, row.share_bps / 100) + '%' }"></div></div>
+                  <span>{{ (row.share_bps / 100).toFixed(1) }}%</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="趋势" width="112">
+              <template #default="{ row }">
+                <div class="stats-qr-spark" :title="`最近 ${miniTrend(row).length} 天成功收款趋势`">
+                  <i v-for="(v, i) in miniTrend(row)" :key="i" :style="{ height: Math.max(2, v / miniTrendMax(row) * 32) + 'px' }"></i>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="140" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click.stop="openQrDetail(row)">详情</el-button>
+                <el-button link type="primary" @click.stop="viewQrOrders(row.qrcode_public_id)">查看订单</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-else class="console-empty console-empty--small">
+            <strong>暂无匹配的二维码收款</strong>
+            <span>当前筛选条件下没有二维码收款数据，或搜索词没有匹配结果。</span>
+          </div>
+
+          <div v-if="data.qrcode_other.paid_amount || data.qrcode_other.refund_amount || data.qrcode_other.paid_count" class="stats-qr-other">
+            <div>
+              <b>其他/未关联二维码支付</b>
+              <span>测试渠道或历史未记录归属的支付，不参与二维码排名</span>
+            </div>
+            <div class="stats-qr-other__numbers">
+              <span>收款 {{ money(data.qrcode_other.paid_amount) }} · {{ data.qrcode_other.paid_count }} 笔</span>
+              <span>退款 {{ money(data.qrcode_other.refund_amount) }}</span>
+              <span>净额 {{ money(data.qrcode_other.net_amount) }}</span>
+              <b>{{ (data.qrcode_other.share_bps / 100).toFixed(1) }}%</b>
+            </div>
+          </div>
+
+          <div v-if="data.idle_qrcode_count" class="stats-qr-idle">
+            <button type="button" class="stats-qr-idle__toggle" @click="idleExpanded = !idleExpanded">
+              本期未收款的有效码 {{ data.idle_qrcode_count }} 个
+              <span>{{ idleExpanded ? '收起' : '展开' }}</span>
+            </button>
+            <div v-if="idleExpanded" class="stats-qr-idle__list">
+              <button
+                v-for="qr in data.idle_qrcodes"
+                :key="qr.qrcode_public_id"
+                type="button"
+                class="stats-qr-idle__item"
+                :title="`${qr.name} · ${qr.qrcode_public_id}`"
+                @click="viewQrOrders(qr.qrcode_public_id)"
+              >
+                {{ qr.name }}<small>{{ qr.qrcode_public_id }}</small>
+              </button>
+              <span v-if="data.idle_qrcode_count > data.idle_qrcodes.length" class="console-muted">仅显示前 {{ data.idle_qrcodes.length }} 个</span>
+            </div>
+          </div>
+        </section>
+
         <div class="stats-lower">
           <section class="console-card">
             <div class="console-card__head"><div><h3>支付单状态分布</h3><p>期间创建的支付单，按当前状态查看</p></div></div>
@@ -194,6 +366,60 @@ onMounted(async () => {
         <span>当前条件下还没有可展示的经营数据。</span>
       </div>
     </div>
+
+    <el-drawer
+      v-model="qrDetail.visible"
+      :title="qrDetail.row ? `收款二维码 · ${qrDetail.row.qrcode_name}` : '收款二维码'"
+      size="min(560px, 92vw)"
+    >
+      <template v-if="qrDetail.row">
+        <div class="qr-detail__head">
+          <code class="console-mono">{{ qrDetail.row.qrcode_public_id }}</code>
+          <el-tag :type="qrStatusTagType(qrDetail.row.qrcode_status)" size="small" effect="plain">{{ qrStatusLabel(qrDetail.row.qrcode_status) }}</el-tag>
+          <span class="console-muted">{{ channelName(qrDetail.row.channel) }}</span>
+        </div>
+        <div class="qr-detail__metrics">
+          <div><span>成功收款</span><b>{{ money(qrDetail.row.paid_amount) }}</b><small>{{ qrDetail.row.paid_count }} 笔</small></div>
+          <div><span>净收款</span><b>{{ money(qrDetail.row.net_amount) }}</b><small>客单价 {{ money(qrDetail.row.average_ticket) }}</small></div>
+          <div><span>已退款</span><b>{{ money(qrDetail.row.refund_amount) }}</b><small>{{ qrDetail.row.refund_count }} 笔</small></div>
+          <div><span>金额占比</span><b>{{ (qrDetail.row.share_bps / 100).toFixed(1) }}%</b><small>当前统计范围</small></div>
+        </div>
+        <section class="qr-detail__section">
+          <h4>每日成功收款趋势</h4>
+          <div class="qr-detail__trend">
+            <i
+              v-for="(v, i) in qrDetail.row.trend"
+              :key="i"
+              :title="`${data?.daily?.[i]?.date || ''}：${money(v)}`"
+              :style="{ height: Math.max(3, v / detailTrendMax * 120) + 'px' }"
+            ></i>
+          </div>
+          <div class="qr-detail__axis"><span>{{ data?.range?.from }}</span><span>{{ data?.range?.to }}</span></div>
+        </section>
+        <section class="qr-detail__section">
+          <div class="qr-detail__section-head">
+            <h4>最近订单</h4>
+            <el-button link type="primary" @click="viewQrOrders(qrDetail.row.qrcode_public_id)">查看全部订单 →</el-button>
+          </div>
+          <div v-if="qrDetail.loading" class="console-muted">正在加载最近订单…</div>
+          <div v-else-if="qrDetail.error" class="console-muted">{{ qrDetail.error }}</div>
+          <el-table v-else :data="qrDetail.items" size="small" empty-text="当前范围内暂无订单">
+            <el-table-column label="商户订单号" min-width="150">
+              <template #default="{ row }"><span class="console-mono">{{ row.merchant_order_no }}</span></template>
+            </el-table-column>
+            <el-table-column label="实付金额" width="95" align="right">
+              <template #default="{ row }">{{ money(row.amount) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="86">
+              <template #default="{ row }"><el-tag :type="statusTagType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag></template>
+            </el-table-column>
+            <el-table-column label="支付时间" width="150">
+              <template #default="{ row }">{{ dt(row.paid_at) }}</template>
+            </el-table-column>
+          </el-table>
+        </section>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -248,12 +474,56 @@ onMounted(async () => {
 .stats-app-row small { display: block; margin-top: 2px; color: var(--console-text-3); font-size: 10px; }
 .stats-app-row__numbers { flex: 0 0 auto; text-align: right; }
 .stats-app-row__numbers strong { display: block; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stats-qrcodes__head { flex-wrap: wrap; gap: 12px; }
+.stats-qrcodes__tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.stats-qr-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.stats-qr-chip { padding: 5px 10px; border-radius: 999px; background: #eef4ff; color: #38527a; font-size: 12px; }
+.stats-qr-chip b { color: #1d4ed8; }
+.stats-qr-chip--other { background: #fff6e6; color: #8a5a12; }
+.stats-qr-chip--other b { color: #a15c00; }
+.stats-qr-table { width: 100%; cursor: pointer; }
+.stats-qr-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-weight: 600; }
+.stats-qr-sub { margin-top: 3px; color: var(--console-text-3); font-size: 11px; }
+.stats-qr-sub code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.stats-qr-share { display: flex; align-items: center; gap: 8px; }
+.stats-qr-share__track { flex: 1; height: 6px; overflow: hidden; border-radius: 3px; background: #e2e8f0; }
+.stats-qr-share__track > div { height: 100%; border-radius: 3px; background: #2563eb; }
+.stats-qr-share span { width: 42px; flex: 0 0 auto; color: var(--console-text-3); font-size: 11px; text-align: right; }
+.stats-qr-spark { display: flex; height: 34px; align-items: flex-end; gap: 2px; }
+.stats-qr-spark i { display: block; flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: #60a5fa; }
+.stats-qr-other { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px dashed #e6cfaa; border-radius: 10px; background: #fffaf0; }
+.stats-qr-other b { display: block; font-size: 12px; color: #8a5a12; }
+.stats-qr-other span { display: block; margin-top: 2px; color: #9a7a46; font-size: 11px; }
+.stats-qr-other__numbers { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; text-align: right; }
+.stats-qr-other__numbers span { margin: 0; color: #7b6238; font-size: 12px; }
+.stats-qr-other__numbers b { margin: 0; font-size: 15px; color: #8a5a12; }
+.stats-qr-idle { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--console-border); }
+.stats-qr-idle__toggle { display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: var(--console-text-2); cursor: pointer; font: inherit; font-size: 12px; }
+.stats-qr-idle__toggle span { color: var(--console-primary); }
+.stats-qr-idle__list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.stats-qr-idle__item { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px; border: 1px solid var(--console-border); border-radius: 8px; background: #fff; color: var(--console-text); cursor: pointer; font: inherit; font-size: 12px; }
+.stats-qr-idle__item:hover { border-color: var(--console-primary); }
+.stats-qr-idle__item small { color: var(--console-text-3); font-size: 10px; }
+.qr-detail__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.qr-detail__metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.qr-detail__metrics > div { padding: 12px; border: 1px solid var(--console-border); border-radius: 10px; background: #f8fafc; }
+.qr-detail__metrics span { display: block; color: var(--console-text-3); font-size: 11px; }
+.qr-detail__metrics b { display: block; margin-top: 4px; font-size: 20px; font-variant-numeric: tabular-nums; }
+.qr-detail__metrics small { display: block; margin-top: 3px; color: var(--console-text-3); font-size: 11px; }
+.qr-detail__section { margin-top: 22px; }
+.qr-detail__section h4 { margin: 0 0 10px; font-size: 13px; }
+.qr-detail__section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.qr-detail__trend { display: flex; height: 126px; align-items: flex-end; gap: 3px; padding: 6px 4px 0; border-bottom: 1px solid var(--console-border); }
+.qr-detail__trend i { display: block; flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: #3b82f6; }
+.qr-detail__axis { display: flex; justify-content: space-between; margin-top: 5px; color: var(--console-text-3); font-size: 10px; }
 @media (max-width: 1150px) {
   .stats-grid, .stats-lower { grid-template-columns: 1fr; }
 }
 @media (max-width: 800px) {
   .stats-filter__scope { width: 100%; margin-left: 0; }
   .stats-filter__range { width: 100%; white-space: normal; }
+  .stats-qrcodes__tools { width: 100%; }
+  .stats-qrcodes__tools .el-input, .stats-qrcodes__tools .el-select { width: 100% !important; }
 }
 @media (max-width: 650px) {
   .stats-legend { display: none; }

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.timeutil import local_day, local_day_start_utc, now_utc
-from app.models import ChannelAccount, Merchant, MerchantApp, Payment, Refund
+from app.models import ChannelAccount, Merchant, MerchantApp, Payment, QrCode, Refund
 
 
 def _scope_condition(query, merchant_id: int | None):  # noqa: ANN001
@@ -126,6 +126,7 @@ def statistics(
         for offset in range(days - 1, -1, -1)
     ]
     start = local_day_start_utc(day_keys[0])
+    day_index = {key: index for index, key in enumerate(day_keys)}
     daily = {
         key: {
             "date": key,
@@ -169,8 +170,45 @@ def statistics(
     channel_map: dict[str, dict] = {}
     app_map: dict[str, dict] = {}
     merchant_map: dict[int, dict] = {}
+    qr_map: dict[str, dict] = {}
+    qr_other = {
+        "paid_amount": 0,
+        "paid_count": 0,
+        "refund_amount": 0,
+        "refund_count": 0,
+        "fee_amount": 0,
+    }
     paid_total = 0
     fee_total = 0
+
+    def qr_bucket(qrcode_public_id: str) -> dict:
+        return qr_map.setdefault(
+            qrcode_public_id,
+            {
+                "qrcode_public_id": qrcode_public_id,
+                "qrcode_name": "",
+                "channel": "",
+                "qrcode_status": "deleted",
+                "paid_amount": 0,
+                "paid_count": 0,
+                "refund_amount": 0,
+                "refund_count": 0,
+                "fee_amount": 0,
+                "_trend": [0] * len(day_keys),
+                "_latest_key": None,
+                "_latest_snapshot_name": "",
+            },
+        )
+
+    def remember_snapshot(bucket: dict, payment: Payment) -> None:
+        key = (
+            payment.paid_at or payment.created_at or datetime.min,
+            payment.id or 0,
+        )
+        if bucket["_latest_key"] is None or key >= bucket["_latest_key"]:
+            bucket["_latest_key"] = key
+            bucket["_latest_snapshot_name"] = payment.qrcode_name or ""
+
     for payment in paid_rows:
         paid_total += payment.amount
         fee_total += payment.fee_amount or 0
@@ -208,6 +246,20 @@ def statistics(
         )
         merchant_bucket["paid_amount"] += payment.amount
         merchant_bucket["paid_count"] += 1
+        qr_id = payment.qrcode_public_id or ""
+        if qr_id:
+            qr = qr_bucket(qr_id)
+            qr["paid_amount"] += payment.amount
+            qr["paid_count"] += 1
+            qr["fee_amount"] += payment.fee_amount or 0
+            qr["channel"] = payment.channel or qr["channel"]
+            remember_snapshot(qr, payment)
+            if key in day_index:
+                qr["_trend"][day_index[key]] += payment.amount
+        else:
+            qr_other["paid_amount"] += payment.amount
+            qr_other["paid_count"] += 1
+            qr_other["fee_amount"] += payment.fee_amount or 0
 
     refund_rows = list(
         db.execute(
@@ -241,6 +293,16 @@ def statistics(
             },
         )
         bucket["refund_amount"] += refund.amount
+        qr_id = payment.qrcode_public_id or ""
+        if qr_id:
+            qr = qr_bucket(qr_id)
+            qr["refund_amount"] += refund.amount
+            qr["refund_count"] += 1
+            qr["channel"] = payment.channel or qr["channel"]
+            remember_snapshot(qr, payment)
+        else:
+            qr_other["refund_amount"] += refund.amount
+            qr_other["refund_count"] += 1
 
     channel_labels = {
         row.code: row.display_name for row in db.scalars(select(ChannelAccount))
@@ -272,6 +334,87 @@ def statistics(
         bucket["merchant_name"] = merchant_names.get(bucket["merchant_id"], "未知商户")
         merchants.append(bucket)
 
+    qr_assets = {
+        row.public_id: row
+        for row in db.scalars(
+            select(QrCode).where(
+                QrCode.public_id.in_(list(qr_map.keys())),
+                *([] if merchant_id is None else [QrCode.merchant_id == merchant_id]),
+            )
+        )
+    }
+    qrcodes = []
+    for bucket in qr_map.values():
+        asset = qr_assets.get(bucket["qrcode_public_id"])
+        if asset is not None:
+            bucket["qrcode_name"] = asset.name
+            bucket["qrcode_status"] = asset.status
+            bucket["channel"] = asset.channel or bucket["channel"]
+        else:
+            bucket["qrcode_name"] = bucket["_latest_snapshot_name"] or "已删除二维码"
+            bucket["qrcode_status"] = "deleted"
+        trend = bucket.pop("_trend")
+        bucket.pop("_latest_key", None)
+        bucket.pop("_latest_snapshot_name", None)
+        bucket["net_amount"] = bucket["paid_amount"] - bucket["refund_amount"]
+        bucket["average_ticket"] = (
+            bucket["paid_amount"] // bucket["paid_count"] if bucket["paid_count"] else 0
+        )
+        bucket["share_bps"] = (
+            int(bucket["paid_amount"] * 10000 / paid_total) if paid_total else 0
+        )
+        bucket["trend"] = trend
+        qrcodes.append(bucket)
+    qrcodes.sort(
+        key=lambda item: (
+            -item["paid_amount"],
+            -item["paid_count"],
+            -item["refund_amount"],
+            item["qrcode_name"],
+        )
+    )
+    qr_other.update(
+        {
+            "qrcode_public_id": "",
+            "qrcode_name": "其他/未关联二维码",
+            "net_amount": qr_other["paid_amount"] - qr_other["refund_amount"],
+            "average_ticket": (
+                qr_other["paid_amount"] // qr_other["paid_count"]
+                if qr_other["paid_count"]
+                else 0
+            ),
+            "share_bps": (
+                int(qr_other["paid_amount"] * 10000 / paid_total) if paid_total else 0
+            ),
+        }
+    )
+
+    idle_qrcodes: list[dict] = []
+    idle_qrcode_count = 0
+    if merchant_id is not None:
+        idle_stmt = select(QrCode).where(
+            QrCode.merchant_id == merchant_id,
+            QrCode.status == "active",
+        )
+        if app_id is not None:
+            idle_stmt = idle_stmt.where(QrCode.app_id == app_id)
+        if channel:
+            idle_stmt = idle_stmt.where(QrCode.channel == channel)
+        idle_rows = [
+            qr
+            for qr in db.scalars(idle_stmt.order_by(QrCode.id))
+            if qr.public_id not in qr_map
+        ]
+        idle_qrcode_count = len(idle_rows)
+        idle_qrcodes = [
+            {
+                "qrcode_public_id": qr.public_id,
+                "name": qr.name,
+                "channel": qr.channel,
+            }
+            for qr in idle_rows[:100]
+        ]
+
     paid_count = len(paid_rows)
     return {
         "range": {
@@ -298,4 +441,8 @@ def statistics(
         "status_breakdown": sorted(status_map.values(), key=lambda item: item["count"], reverse=True),
         "apps": apps[:12],
         "merchants": merchants[:20] if merchant_id is None else merchants,
+        "qrcodes": qrcodes,
+        "qrcode_other": qr_other,
+        "idle_qrcodes": idle_qrcodes,
+        "idle_qrcode_count": idle_qrcode_count,
     }
