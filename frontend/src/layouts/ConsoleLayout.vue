@@ -22,6 +22,7 @@ const mobileOpen = ref(false)
 const site = ref<any>({ environment: 'development' })
 
 const hasMerchant = computed(() => Boolean(auth.merchant))
+const canCreateMerchant = computed(() => auth.me?.features?.allow_merchant_registration !== false)
 const currentLabel = computed(() => {
   if (auth.me?.platform_admin_entry && !hasMerchant.value) return '平台管理账号'
   return auth.merchant?.name || '个人账号'
@@ -100,6 +101,10 @@ async function switchContext(kind: string, merchantId?: number) {
 function workspaceCommand(command: any) {
   if (command === '__new') {
     if (auth.me?.platform_admin_entry) return
+    if (!canCreateMerchant.value) {
+      ElMessage.warning('平台暂未开放新商户注册')
+      return
+    }
     router.push({ path: '/console', query: { new: '1' } })
     return
   }
@@ -156,7 +161,7 @@ onMounted(async () => {
               >
                 <span>{{ m.name }} <small class="console-muted">{{ m.role_label }}</small></span>
               </el-dropdown-item>
-              <el-dropdown-item v-if="!auth.me?.platform_admin_entry" divided command="__new">＋ 创建商户</el-dropdown-item>
+              <el-dropdown-item v-if="!auth.me?.platform_admin_entry && canCreateMerchant" divided command="__new">＋ 创建商户</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -201,7 +206,7 @@ onMounted(async () => {
               <template #title>{{ item.label }}</template>
             </el-menu-item>
           </el-sub-menu>
-          <el-menu-item v-if="!hasMerchant && !auth.me?.platform_admin_entry" index="/console">
+          <el-menu-item v-if="!hasMerchant && !auth.me?.platform_admin_entry && canCreateMerchant" index="/console">
             <el-icon><Shop /></el-icon>
             <template #title>创建商户</template>
           </el-menu-item>

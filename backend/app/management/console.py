@@ -64,6 +64,7 @@ from app.services.payments import (
 )
 from app.services.permissions import MERCHANT_ROLE_LABELS, MERCHANT_ROLE_PERMISSIONS
 from app.services.reports import overview, statistics as build_statistics
+from app.services.system_configs import require_app_creation, require_merchant_registration
 
 router = APIRouter(prefix="/api/console")
 
@@ -310,6 +311,7 @@ def new_merchant(
 ):
     if ctx.user.platform_role:
         raise forbidden("平台管理员账号仅用于平台管理入口，商户工作台请使用独立的商户账号")
+    require_merchant_registration(db)
     merchant, membership = create_merchant(
         db,
         name=payload.get("name") or "",
@@ -559,6 +561,7 @@ def new_app(
     db: Session = Depends(get_db),
 ):
     merchant_id = require_active_merchant(ctx, "merchant:apps:manage")
+    require_app_creation(db)
     app, secrets = create_app(db, merchant_id, payload)
     add_audit(
         db,

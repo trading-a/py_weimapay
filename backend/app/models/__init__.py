@@ -136,6 +136,21 @@ class AuditLog(ControlBase):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
 
 
+class SystemConfig(TimeColumns, ControlBase):
+    __tablename__ = "ctl_system_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    config_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    config_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_group: Mapped[str] = mapped_column(
+        String(50), default="default", nullable=False, index=True
+    )
+    value_type: Mapped[str] = mapped_column(String(20), default="string", nullable=False)
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
 class BrowserSession(ControlBase):
     __tablename__ = "ctl_sessions"
 
@@ -367,6 +382,7 @@ ALL_CONTROL_TABLES = [
     "ctl_app_publications",
     "ctl_channels",
     "ctl_audit_logs",
+    "ctl_system_configs",
     "ctl_sessions",
     "ctl_qrcodes",
 ]

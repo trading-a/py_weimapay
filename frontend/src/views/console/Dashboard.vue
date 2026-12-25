@@ -14,7 +14,8 @@ const router = useRouter()
 const data = ref<any>(null)
 const loading = ref(true)
 const loadFailed = ref(false)
-const showCreate = ref(route.query.new === '1')
+const canCreateMerchant = computed(() => auth.me?.features?.allow_merchant_registration !== false)
+const showCreate = ref(route.query.new === '1' && canCreateMerchant.value)
 const creating = ref(false)
 const createForm = reactive({ name: '', contact_name: '', contact_email: '', contact_phone: '', remark: '' })
 let requestSeq = 0
@@ -47,6 +48,11 @@ async function load() {
 }
 
 async function createMerchant() {
+  if (!canCreateMerchant.value) {
+    showCreate.value = false
+    ElMessage.warning('平台暂未开放新商户注册')
+    return
+  }
   if (!createForm.name.trim()) { ElMessage.warning('请填写商户名称'); return }
   creating.value = true
   try {
@@ -81,6 +87,17 @@ const scope = useScopedLoader(load)
           <el-button type="primary">进入平台管理后台</el-button>
         </a>
         <p class="console-muted dashboard-notice__foot">需要使用商户控制台管理应用、成员和收款时，请使用独立的商户账号登录，不要把商户成员身份加到平台员工账号上。</p>
+      </section>
+    </template>
+
+    <template v-else-if="data?.needs_merchant && !canCreateMerchant">
+      <ConsolePageHeader
+        title="新商户注册暂未开放"
+        description="平台管理员已暂时关闭新商户注册。你的账号仍然有效，可以等待已有商户邀请你加入成员。"
+      />
+      <section class="console-card dashboard-notice">
+        <h3>暂时不能创建新的商户工作空间</h3>
+        <p class="console-muted">平台当前暂未开放新商户注册。已有商户可以邀请你的账号加入，加入后即可使用对应的工作空间；你仍可在账号设置中修改个人资料和密码。</p>
       </section>
     </template>
 
@@ -131,7 +148,7 @@ const scope = useScopedLoader(load)
           你好，{{ auth.displayName }}。{{ merchant?.name }} · {{ scope.scopeLabel }}，过去 14 天的收款表现。数据按{{ timezoneLabel(data.range.timezone) }}自然日汇总，金额为实际发生的支付与退款。
         </template>
         <template #actions>
-          <el-button @click="showCreate = true">＋ 新建商户</el-button>
+          <el-button v-if="canCreateMerchant" @click="showCreate = true">＋ 新建商户</el-button>
           <el-button type="primary" @click="router.push('/console/apps')">管理收款应用</el-button>
         </template>
       </ConsolePageHeader>

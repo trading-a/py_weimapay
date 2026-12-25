@@ -35,6 +35,7 @@ const credentialsRotating = ref('')
 const credentials = ref<any>(null)
 const credentialsApp = ref<any>(null)
 const canManage = computed(() => auth.can('merchant:apps:manage'))
+const allowAppCreation = computed(() => auth.me?.features?.allow_app_creation !== false)
 const { page, pageSize, total, items, resetPage } = useClientPagination(allItems)
 let requestSeq = 0
 const defaults = () => ({
@@ -68,6 +69,10 @@ function openExternal(path: string) {
 }
 
 function openCreate() {
+  if (!allowAppCreation.value) {
+    ElMessage.warning('平台暂未开放创建新应用')
+    return
+  }
   Object.assign(form, defaults())
   form.allowed_channels = globalChannels.value.map((c) => c.code)
   editingId.value = null
@@ -86,6 +91,11 @@ function openEdit(app: any) {
 }
 
 async function save() {
+  if (!editingId.value && !allowAppCreation.value) {
+    dialogOpen.value = false
+    ElMessage.warning('平台暂未开放创建新应用')
+    return
+  }
   if (!form.name.trim()) { ElMessage.warning('请填写应用名称'); return }
   if (!/^\d+(\.\d{1,2})?$/.test(String(form.fee_percent)) || Number(form.fee_percent) < 0 || Number(form.fee_percent) > 50) {
     ElMessage.warning('收款费率需在 0% 到 50% 之间，最多保留两位小数'); return
@@ -240,6 +250,15 @@ onMounted(() => { void load() })
         <el-button v-if="canManage" type="primary" @click="openCreate">＋ 新增应用</el-button>
       </template>
     </ConsolePageHeader>
+
+    <el-alert
+      v-if="!allowAppCreation"
+      class="console-alert"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="平台暂未开放创建新应用；已有应用仍可正常查看、编辑配置和轮换密钥。"
+    />
 
     <el-alert class="console-alert" type="info" :closable="false" show-icon>
       <template #title>

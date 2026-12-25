@@ -16,6 +16,19 @@ export interface PageQuery {
   page_size?: number
 }
 
+export interface ConfigItem {
+  id: number
+  name: string
+  config_key: string
+  config_value: string | null
+  config_group: string
+  value_type: string
+  is_builtin: boolean
+  remark: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
 export interface UserBrief {
   id: number
   username: string

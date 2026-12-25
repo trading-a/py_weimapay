@@ -17,8 +17,8 @@ from admin_framework.models.user import User
 DEFAULT_ADMIN_USERNAME = "admin"
 DEFAULT_ADMIN_PASSWORD = "Admin@123"
 
-# 支付平台只需要平台运营、员工/角色/菜单和登录/操作日志。
-# 示例、部门、数据范围、字典和参数配置已从平台后台彻底移除。
+# 支付平台保留平台运营、员工/角色/菜单、系统参数和登录/操作日志。
+# 示例、部门、数据范围和字典已从平台后台彻底移除。
 MENU_SEED: list[dict[str, Any]] = [
     {
         "name": "系统管理",
@@ -71,6 +71,20 @@ MENU_SEED: list[dict[str, Any]] = [
                     ("新增菜单", "system:menu:add"),
                     ("修改菜单", "system:menu:edit"),
                     ("删除菜单", "system:menu:delete"),
+                ],
+            },
+            {
+                "name": "参数设置",
+                "type": MenuType.MENU,
+                "path": "/system/config",
+                "component": "system/config/index",
+                "icon": "Tools",
+                "permission": "system:config:list",
+                "sort": 4,
+                "buttons": [
+                    ("新增参数", "system:config:add"),
+                    ("修改参数", "system:config:edit"),
+                    ("删除参数", "system:config:delete"),
                 ],
             },
         ],

@@ -1022,6 +1022,7 @@ def initialize_platform_admin(env: dict[str, str]) -> int:
     scripts = [
         ("scripts/init_db.py",),
         ("scripts/seed_payment_menus.py",),
+        ("scripts/seed_system_configs.py",),
         ("scripts/bootstrap_platform_admin.py",),
     ]
     cwd = REPO_ROOT / "platform_admin" / "backend"

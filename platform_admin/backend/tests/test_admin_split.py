@@ -33,6 +33,7 @@ from app.models import (
     Payment,
     QrCode,
     Refund,
+    SystemConfig,
     User,
 )
 from app.services.auth import (
@@ -46,6 +47,11 @@ from app.services.payments import (
     create_payment,
     create_refund,
     start_attempt,
+)
+from app.services.system_configs import (
+    APP_CREATION_KEY,
+    MERCHANT_REGISTRATION_KEY,
+    seed_builtin_configs,
 )
 
 
@@ -754,6 +760,309 @@ def test_payment_menu_seed_includes_merchant_users(env):
             )
             == role.id
         )
+
+
+def test_system_config_crud_permissions_and_builtin_protection(admin_client):
+    with SessionLocal() as db:
+        seed_builtin_configs(db)
+        db.commit()
+    headers = _admin_login(admin_client)
+    base = "/api/v1/system-configs"
+
+    assert admin_client.get(base).status_code == 401
+    read_only = _limited_admin_headers(admin_client, ["system:config:list"])
+    listing = admin_client.get(base, headers=read_only)
+    assert listing.status_code == 200, listing.text
+    items = listing.json()["data"]["items"]
+    builtin = next(
+        item for item in items if item["config_key"] == MERCHANT_REGISTRATION_KEY
+    )
+    assert builtin["is_builtin"] is True
+    assert builtin["value_type"] == "bool"
+    assert builtin["config_value"] == "true"
+    assert (
+        admin_client.post(
+            base,
+            headers=read_only,
+            json={"name": "无权限", "config_key": "test.denied", "config_value": "x"},
+        ).status_code
+        == 403
+    )
+    assert (
+        admin_client.put(
+            f"{base}/{builtin['id']}",
+            headers=read_only,
+            json={"config_value": "false"},
+        ).status_code
+        == 403
+    )
+    assert (
+        admin_client.delete(f"{base}/{builtin['id']}", headers=read_only).status_code
+        == 403
+    )
+
+    created = admin_client.post(
+        base,
+        headers=headers,
+        json={
+            "name": "测试开关",
+            "config_key": "test.feature.flag",
+            "config_value": "false",
+            "config_group": "test",
+            "value_type": "bool",
+            "remark": "测试用",
+        },
+    )
+    assert created.status_code == 200, created.text
+    created_data = created.json()["data"]
+    created_id = created_data["id"]
+    assert created_data["is_builtin"] is False
+    assert created_data["config_value"] == "false"
+    assert created_data["updated_at"]
+    assert (
+        admin_client.post(
+            base,
+            headers=headers,
+            json={
+                "name": "重复键",
+                "config_key": "test.feature.flag",
+                "config_value": "true",
+                "value_type": "bool",
+            },
+        ).status_code
+        == 409
+    )
+    assert (
+        admin_client.post(
+            base,
+            headers=headers,
+            json={
+                "name": "非法整数",
+                "config_key": "test.invalid.int",
+                "config_value": "abc",
+                "value_type": "int",
+            },
+        ).status_code
+        == 400
+    )
+    assert (
+        admin_client.post(
+            base,
+            headers=headers,
+            json={
+                "name": "非法键",
+                "config_key": "Bad Key",
+                "config_value": "true",
+                "value_type": "bool",
+            },
+        ).status_code
+        == 400
+    )
+
+    updated = admin_client.put(
+        f"{base}/{created_id}",
+        headers=headers,
+        json={"name": "测试开关改名", "config_value": "true", "remark": "已修改"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["data"]["name"] == "测试开关改名"
+    assert updated.json()["data"]["config_value"] == "true"
+    assert (
+        admin_client.put(
+            f"{base}/{created_id}",
+            headers=headers,
+            json={"value_type": "int", "config_value": "not-an-int"},
+        ).status_code
+        == 400
+    )
+
+    assert (
+        admin_client.delete(f"{base}/{builtin['id']}", headers=headers).status_code
+        == 400
+    )
+    assert (
+        admin_client.put(
+            f"{base}/{builtin['id']}",
+            headers=headers,
+            json={"config_key": "renamed.builtin"},
+        ).status_code
+        == 400
+    )
+    assert (
+        admin_client.put(
+            f"{base}/{builtin['id']}",
+            headers=headers,
+            json={"value_type": "string"},
+        ).status_code
+        == 400
+    )
+    toggled = admin_client.put(
+        f"{base}/{builtin['id']}",
+        headers=headers,
+        json={"config_value": "false", "remark": "临时关闭"},
+    )
+    assert toggled.status_code == 200, toggled.text
+    assert toggled.json()["data"]["config_value"] == "false"
+
+    with SessionLocal() as db:
+        audit = db.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "system_config.update",
+                AuditLog.target_id == str(builtin["id"]),
+            )
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit is not None
+        assert audit.actor_type == "platform_admin"
+        assert audit.target_type == "system_config"
+        assert "参数值 true → false" in audit.detail
+        assert MERCHANT_REGISTRATION_KEY in audit.detail
+        seed_builtin_configs(db)
+        db.commit()
+        builtin_row = db.get(SystemConfig, builtin["id"])
+        assert builtin_row is not None
+        assert builtin_row.is_builtin is True
+        assert builtin_row.config_value == "false"
+    with AdminSession() as db:
+        operation = db.scalar(
+            select(OperationLog)
+            .where(
+                OperationLog.action == "修改参数",
+                OperationLog.path == f"{base}/{builtin['id']}",
+            )
+            .order_by(OperationLog.id.desc())
+        )
+        assert operation is not None
+        assert operation.status == 1
+        assert operation.perm_code == "system:config:edit"
+
+    removed = admin_client.delete(f"{base}/{created_id}", headers=headers)
+    assert removed.status_code == 200, removed.text
+    assert admin_client.get(f"{base}/{created_id}", headers=headers).status_code == 404
+    with SessionLocal() as db:
+        actions = set(
+            db.scalars(
+                select(AuditLog.action).where(
+                    AuditLog.target_type == "system_config",
+                    AuditLog.target_id == str(created_id),
+                )
+            )
+        )
+        assert {"system_config.create", "system_config.update", "system_config.delete"} <= actions
+        restored = db.get(SystemConfig, builtin["id"])
+        assert restored is not None
+        restored.config_value = "true"
+        db.commit()
+
+    with AdminSession() as db:
+        menu = db.scalar(select(Menu).where(Menu.permission == "system:config:list"))
+        assert menu is not None
+        assert menu.path == "/system/config"
+        assert menu.component == "system/config/index"
+        for permission in (
+            "system:config:add",
+            "system:config:edit",
+            "system:config:delete",
+        ):
+            assert db.scalar(select(Menu.id).where(Menu.permission == permission)) is not None
+
+
+def test_system_config_switches_apply_across_services(admin_client, merchant_client):
+    with SessionLocal() as db:
+        seed_builtin_configs(db)
+        for key in (MERCHANT_REGISTRATION_KEY, APP_CREATION_KEY):
+            config = db.scalar(select(SystemConfig).where(SystemConfig.config_key == key))
+            assert config is not None
+            config.config_value = "true"
+        db.commit()
+
+    headers = _admin_login(admin_client)
+    base = "/api/v1/system-configs"
+
+    def config_for(key: str) -> dict:
+        response = admin_client.get(base, headers=headers, params={"keyword": key})
+        assert response.status_code == 200, response.text
+        return next(
+            item for item in response.json()["data"]["items"] if item["config_key"] == key
+        )
+
+    try:
+        for key in (MERCHANT_REGISTRATION_KEY, APP_CREATION_KEY):
+            item = config_for(key)
+            off = admin_client.put(
+                f"{base}/{item['id']}",
+                headers=headers,
+                json={"config_value": "false"},
+            )
+            assert off.status_code == 200, off.text
+            assert off.json()["data"]["config_value"] == "false"
+
+        site = merchant_client.get("/api/site")
+        assert site.status_code == 200
+        assert site.json()["features"] == {
+            "allow_merchant_registration": False,
+            "allow_app_creation": False,
+        }
+        blocked_register = merchant_client.post(
+            "/api/auth/register",
+            json={
+                "email": f"cross-service-{uuid.uuid4().hex[:8]}@test.local",
+                "password": "Register#2026",
+                "display_name": "跨服务注册",
+                "merchant_name": "跨服务不应创建",
+            },
+        )
+        assert blocked_register.status_code == 403, blocked_register.text
+        assert blocked_register.json()["code"] == "MERCHANT_REGISTRATION_DISABLED"
+
+        merchant_client.cookies.clear()
+        owner_login = merchant_client.post(
+            "/api/auth/login",
+            json={"email": "owner@split.test", "password": "Owner@123456"},
+        )
+        assert owner_login.status_code == 200, owner_login.text
+        owner_me = owner_login.json()
+        assert owner_me["features"]["allow_app_creation"] is False
+        blocked_app = merchant_client.post(
+            "/api/console/apps",
+            headers={"X-CSRF-Token": owner_me["csrf_token"]},
+            json={
+                "name": "跨服务不应创建的应用",
+                "allowed_channels": ["wechat_qr"],
+            },
+        )
+        assert blocked_app.status_code == 403, blocked_app.text
+        assert blocked_app.json()["code"] == "APP_CREATION_DISABLED"
+
+        with SessionLocal() as db:
+            _owner, pending_merchant = _new_owner_and_merchant(db, "关闭建应用时审批")
+            db.commit()
+            pending_id = pending_merchant.id
+        approved = admin_client.post(
+            f"/api/v1/payment-admin/merchants/{pending_id}/approve",
+            headers=headers,
+            json={"reason": "开关关闭期间审批仍应创建默认应用"},
+        )
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["data"]["default_app_created"] is True
+        with SessionLocal() as db:
+            apps = list(
+                db.scalars(
+                    select(MerchantApp).where(MerchantApp.merchant_id == pending_id)
+                )
+            )
+            assert len(apps) == 1
+            assert apps[0].name == "默认收款应用"
+    finally:
+        with SessionLocal() as db:
+            for key in (MERCHANT_REGISTRATION_KEY, APP_CREATION_KEY):
+                config = db.scalar(
+                    select(SystemConfig).where(SystemConfig.config_key == key)
+                )
+                if config is not None:
+                    config.config_value = "true"
+            db.commit()
 
 
 def _new_owner_and_merchant(db, label: str):

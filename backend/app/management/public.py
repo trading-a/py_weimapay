@@ -30,6 +30,7 @@ from app.services.auth import (
     update_user_profile,
 )
 from app.services.control import create_merchant, serialize_me
+from app.services.system_configs import get_platform_features, require_merchant_registration
 
 router = APIRouter(prefix="/api")
 
@@ -95,6 +96,7 @@ def site_info(db: Session = Depends(get_db)):
         "tagline": settings.site_tagline,
         "contact": settings.public_contact,
         "environment": settings.env,
+        "features": get_platform_features(db),
         "channels": [
             {
                 "code": c.code,
@@ -112,6 +114,8 @@ def register(payload: dict, request: Request, db: Session = Depends(get_db)):
     password = payload.get("password") or ""
     display_name = payload.get("display_name") or ""
     merchant_name = str(payload.get("merchant_name") or "").strip()
+    if merchant_name:
+        require_merchant_registration(db)
     user = register_user(db, email, password, display_name)
     created_merchant = None
     if merchant_name:

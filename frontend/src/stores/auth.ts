@@ -31,6 +31,10 @@ export interface Me {
   csrf_token: string
   created_merchant?: { id: number; name: string; status: string } | null
   platform_admin_entry?: boolean
+  features?: {
+    allow_merchant_registration: boolean
+    allow_app_creation: boolean
+  }
 }
 
 export const useAuthStore = defineStore('auth', {

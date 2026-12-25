@@ -31,6 +31,7 @@ from app.services.permissions import (
     PLATFORM_ROLE_LABELS,
     permissions_for,
 )
+from app.services.system_configs import get_platform_features
 from app.services.urls import normalize_domains, parse_list, validate_callback_url
 
 
@@ -129,6 +130,7 @@ def serialize_me(db: Session, ctx) -> dict:  # noqa: ANN001
         "csrf_token": ctx.session.csrf_token,
         "is_platform": ctx.is_platform,
         "platform_admin_entry": bool(ctx.user.platform_role),
+        "features": get_platform_features(db),
     }
 
 

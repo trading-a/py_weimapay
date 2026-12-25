@@ -15,6 +15,7 @@ if str(BUSINESS_BACKEND_DIR) not in sys.path:
 from admin_framework.main import create_app  # noqa: E402
 from business_api.handoff import router as handoff_router  # noqa: E402
 from business_api.router import router as payment_admin_router  # noqa: E402
+from business_api.system_configs import router as system_configs_router  # noqa: E402
 from app.core.frontend_host import mount_spa_frontend  # noqa: E402
 from app.core.errors import AppError as PaymentAppError  # noqa: E402
 
@@ -22,6 +23,7 @@ app = create_app()
 app.title = "微码支付平台运营后台"
 app.description = "独立平台运营后台：商户审核、渠道、支付运营、审计。不包含商户工作台。"
 app.include_router(payment_admin_router, prefix="/api/v1")
+app.include_router(system_configs_router, prefix="/api/v1")
 app.include_router(handoff_router, prefix="/api/v1")
 mount_spa_frontend(
     app,
