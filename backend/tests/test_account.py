@@ -1,17 +1,43 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
+from app.core.errors import AppError
 from app.management.main import app as management_app
 from app.models import AuditLog, BrowserSession, User
-from app.services.auth import hash_password, verify_password
+from app.services.auth import (
+    generate_password,
+    hash_password,
+    validate_password,
+    verify_password,
+)
 from conftest import login
 
 
 def _csrf(me: dict) -> dict[str, str]:
     return {"X-CSRF-Token": me["csrf_token"]}
+
+
+def test_password_validation_and_generated_password_policy():
+    validate_password("Valid@123")
+    for invalid in ("short1", "OnlyLetters", "12345678", "密" * 30 + "a1"):
+        with pytest.raises(AppError) as exc:
+            validate_password(invalid)
+        assert exc.value.status_code == 400
+
+    generated = {generate_password() for _ in range(20)}
+    assert len(generated) == 20
+    for password in generated:
+        assert len(password) == 20
+        validate_password(password)
+        assert any(char.islower() for char in password)
+        assert any(char.isupper() for char in password)
+        assert any(char.isdigit() for char in password)
+    with pytest.raises(ValueError):
+        generate_password(7)
 
 
 def test_profile_update_and_login_email_change(management, data):

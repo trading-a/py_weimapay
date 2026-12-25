@@ -3,14 +3,14 @@
     <div class="page-header">
       <div>
         <h2>商户用户</h2>
-        <p>查看商户所有者和成员账号，必要时停用或恢复其商户门户登录。</p>
+        <p>查看商户所有者和成员账号，必要时管理密码或停用、恢复其商户门户登录。</p>
       </div>
     </div>
     <el-alert
       type="info"
       :closable="false"
       show-icon
-      title="这里管理商户门户的登录账号；成员关系和角色由商户所有者维护。停用后该用户无法登录、现有会话立即失效，但不会删除成员关系。"
+      title="这里管理商户门户的登录账号；成员关系和角色由商户所有者维护。停用后该用户无法登录、现有会话立即失效；修改或重置密码会更新该账号在所有所属商户的登录密码，并立即退出其全部商户门户会话。两者都不会删除成员关系，也不会修改平台员工账号。"
       style="margin-bottom: 14px"
     />
     <div class="search-panel">
@@ -77,21 +77,38 @@
         <el-table-column label="注册时间" width="170">
           <template #default="{ row }">{{ dateTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" link @click="openDetail(row)">查看</el-button>
-            <el-button
-              v-if="row.status === 'active' && canManage"
-              type="danger"
-              link
-              @click="openStatus(row, 'disabled')"
-            >停用</el-button>
-            <el-button
-              v-else-if="canManage"
-              type="primary"
-              link
-              @click="openStatus(row, 'active')"
-            >启用</el-button>
+            <div class="row-actions">
+              <el-button type="primary" link @click="openDetail(row)">查看</el-button>
+              <el-dropdown
+                v-if="canManagePassword"
+                trigger="click"
+                @command="(command: string) => onPasswordCommand(command, row)"
+              >
+                <el-button type="primary" link class="password-trigger">
+                  密码<el-icon class="password-caret"><ArrowDown /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="change">修改密码</el-dropdown-item>
+                    <el-dropdown-item command="reset">重置密码</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button
+                v-if="row.status === 'active' && canManage"
+                type="danger"
+                link
+                @click="openStatus(row, 'disabled')"
+              >停用</el-button>
+              <el-button
+                v-else-if="canManage"
+                type="primary"
+                link
+                @click="openStatus(row, 'active')"
+              >启用</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -133,13 +150,21 @@
             </template>
           </el-table-column>
         </el-table>
-        <div v-if="canManage" class="drawer-actions">
+        <div v-if="canManagePassword || canManage" class="drawer-actions">
+          <template v-if="canManagePassword">
+            <el-button type="primary" plain @click="openPasswordChange(drawer.row)">修改密码</el-button>
+            <el-button type="warning" plain @click="openPasswordReset(drawer.row)">重置密码</el-button>
+          </template>
           <el-button
-            v-if="drawer.row.status === 'active'"
+            v-if="canManage && drawer.row.status === 'active'"
             type="danger"
             @click="openStatus(drawer.row, 'disabled')"
           >停用账号</el-button>
-          <el-button v-else type="primary" @click="openStatus(drawer.row, 'active')">启用账号</el-button>
+          <el-button
+            v-else-if="canManage"
+            type="primary"
+            @click="openStatus(drawer.row, 'active')"
+          >启用账号</el-button>
         </div>
       </template>
     </el-drawer>
@@ -182,12 +207,153 @@
         >确认{{ dialog.status === 'disabled' ? '停用' : '启用' }}</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="changeDialog.visible"
+      title="修改商户用户密码"
+      width="500px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!changeDialog.saving"
+      :show-close="!changeDialog.saving"
+      destroy-on-close
+      @closed="clearChangeDialog"
+    >
+      <template v-if="changeDialog.target">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          title="修改后旧密码立即失效，该账号在所有所属商户的现有登录会话都会退出。无需填写原密码；不会改变成员关系、角色或账号状态。"
+        />
+        <p class="dialog-target">
+          {{ changeDialog.target.display_name }}（{{ changeDialog.target.email }}）
+        </p>
+        <p v-if="changeDialog.target.status === 'disabled'" class="dialog-note">
+          该账号当前已停用；密码更新后仍需先启用账号才能登录。
+        </p>
+        <el-form label-position="top" style="margin-top: 12px" @submit.prevent="submitPasswordChange">
+          <el-form-item label="新密码 *">
+            <el-input
+              v-model="changeDialog.password"
+              type="password"
+              show-password
+              autocomplete="new-password"
+              maxlength="72"
+              placeholder="8–72 个字符，同时包含字母和数字"
+            />
+          </el-form-item>
+          <el-form-item label="确认新密码 *">
+            <el-input
+              v-model="changeDialog.confirmPassword"
+              type="password"
+              show-password
+              autocomplete="new-password"
+              maxlength="72"
+              placeholder="再次输入新密码"
+            />
+          </el-form-item>
+          <el-form-item label="操作备注">
+            <el-input
+              v-model="changeDialog.reason"
+              type="textarea"
+              :rows="2"
+              maxlength="500"
+              show-word-limit
+              placeholder="可选，例如工单编号或修改原因"
+            />
+          </el-form-item>
+        </el-form>
+      </template>
+      <template #footer>
+        <el-button :disabled="changeDialog.saving" @click="changeDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="changeDialog.saving" @click="submitPasswordChange">
+          确认修改
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="resetDialog.visible"
+      :title="resetDialog.generatedPassword ? '密码已重置' : '重置商户用户密码'"
+      width="520px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!resetDialog.saving"
+      :show-close="!resetDialog.saving"
+      destroy-on-close
+      @closed="clearResetDialog"
+    >
+      <template v-if="resetDialog.target">
+        <p class="dialog-target">
+          {{ resetDialog.target.display_name }}（{{ resetDialog.target.email }}）
+        </p>
+        <p v-if="resetDialog.target.status === 'disabled'" class="dialog-note">
+          该账号当前已停用；密码更新后仍需先启用账号才能登录。
+        </p>
+        <template v-if="!resetDialog.generatedPassword">
+          <el-alert
+            type="warning"
+            :closable="false"
+            show-icon
+            title="系统将生成一个新的随机密码。旧密码立即失效，该账号在所有所属商户的现有登录会话都会退出。新密码只在本次结果中显示一次，关闭后无法再次查看。"
+            style="margin-top: 12px"
+          />
+          <el-form label-position="top" style="margin-top: 12px" @submit.prevent="submitPasswordReset">
+            <el-form-item label="操作备注">
+              <el-input
+                v-model="resetDialog.reason"
+                type="textarea"
+                :rows="2"
+                maxlength="500"
+                show-word-limit
+                placeholder="可选，例如工单编号或重置原因"
+              />
+            </el-form-item>
+          </el-form>
+        </template>
+        <template v-else>
+          <el-alert
+            type="success"
+            :closable="false"
+            show-icon
+            title="新密码已生效。请现在复制并安全转交商户；关闭后无法再次查看，只能重新重置。"
+            style="margin-top: 12px; margin-bottom: 12px"
+          />
+          <el-input
+            :model-value="resetDialog.generatedPassword"
+            readonly
+            autocomplete="off"
+            spellcheck="false"
+            class="generated-password"
+          >
+            <template #append>
+              <el-button @click="copyGeneratedPassword">复制密码</el-button>
+            </template>
+          </el-input>
+          <p class="password-tip">
+            该账号的全部商户门户会话已退出<span v-if="resetDialog.revokedSessions > 0">（{{ resetDialog.revokedSessions }} 个）</span>。
+            不要通过聊天群、工单正文或截图转交明文密码。
+          </p>
+        </template>
+      </template>
+      <template #footer>
+        <template v-if="!resetDialog.generatedPassword">
+          <el-button :disabled="resetDialog.saving" @click="resetDialog.visible = false">取消</el-button>
+          <el-button type="warning" :loading="resetDialog.saving" @click="submitPasswordReset">
+            确认重置
+          </el-button>
+        </template>
+        <el-button v-else type="primary" @click="resetDialog.visible = false">
+          我已保存，关闭
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { ArrowDown } from '@element-plus/icons-vue'
 import { http } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
 import { dateTime, merchantStatus } from '@/utils/payment'
@@ -200,6 +366,7 @@ const pageSize = 20
 const loading = ref(false)
 const filters = reactive({ q: '', status: '', role: '' })
 const canManage = computed(() => auth.hasPerm('payment:merchant_user:manage'))
+const canManagePassword = computed(() => auth.hasPerm('payment:merchant_user:password'))
 const drawer = reactive<{ visible: boolean; row: any | null }>({ visible: false, row: null })
 const dialog = reactive<any>({
   visible: false,
@@ -207,6 +374,36 @@ const dialog = reactive<any>({
   target: null,
   reason: '',
   saving: false,
+})
+const changeDialog = reactive<{
+  visible: boolean
+  target: any | null
+  password: string
+  confirmPassword: string
+  reason: string
+  saving: boolean
+}>({
+  visible: false,
+  target: null,
+  password: '',
+  confirmPassword: '',
+  reason: '',
+  saving: false,
+})
+const resetDialog = reactive<{
+  visible: boolean
+  target: any | null
+  reason: string
+  saving: boolean
+  generatedPassword: string
+  revokedSessions: number
+}>({
+  visible: false,
+  target: null,
+  reason: '',
+  saving: false,
+  generatedPassword: '',
+  revokedSessions: 0,
 })
 
 async function load() {
@@ -283,10 +480,185 @@ async function submitStatus() {
   }
 }
 
+function onPasswordCommand(command: string, row: any) {
+  if (command === 'change') openPasswordChange(row)
+  else if (command === 'reset') openPasswordReset(row)
+}
+
+function openPasswordChange(row: any) {
+  if (!canManagePassword.value) return
+  Object.assign(changeDialog, {
+    visible: true,
+    target: row,
+    password: '',
+    confirmPassword: '',
+    reason: '',
+    saving: false,
+  })
+}
+
+function clearChangeDialog() {
+  Object.assign(changeDialog, {
+    target: null,
+    password: '',
+    confirmPassword: '',
+    reason: '',
+    saving: false,
+  })
+}
+
+function passwordValidationMessage(value: string): string {
+  if (!value) return '请输入新密码'
+  if (value.length < 8 || value.length > 72) return '密码长度需要在 8 到 72 个字符之间'
+  if (new TextEncoder().encode(value).length > 72) {
+    return '密码过长：UTF-8 编码后不能超过 72 个字节'
+  }
+  if (!/\p{L}/u.test(value) || !/\p{Nd}/u.test(value)) {
+    return '密码需要同时包含字母和数字'
+  }
+  return ''
+}
+
+async function submitPasswordChange() {
+  if (changeDialog.saving || !changeDialog.target) return
+  const problem = passwordValidationMessage(changeDialog.password)
+  if (problem) {
+    ElMessage.warning(problem)
+    return
+  }
+  if (changeDialog.password !== changeDialog.confirmPassword) {
+    ElMessage.warning('两次输入的新密码不一致')
+    return
+  }
+  changeDialog.saving = true
+  try {
+    const res = await http.put<{ revoked_sessions: number }>(
+      `/payment-admin/merchant-users/${changeDialog.target.id}/password`,
+      {
+        password: changeDialog.password,
+        reason: changeDialog.reason.trim() || undefined,
+      },
+    )
+    ElMessage.success(
+      res.revoked_sessions > 0
+        ? `密码已修改，已退出该用户 ${res.revoked_sessions} 个会话`
+        : '密码已修改',
+    )
+    changeDialog.password = ''
+    changeDialog.confirmPassword = ''
+    changeDialog.reason = ''
+    changeDialog.visible = false
+    await load()
+  } catch {
+    // Keep the dialog open for retry; the request interceptor displays the error.
+  } finally {
+    changeDialog.saving = false
+  }
+}
+
+function openPasswordReset(row: any) {
+  if (!canManagePassword.value) return
+  Object.assign(resetDialog, {
+    visible: true,
+    target: row,
+    reason: '',
+    saving: false,
+    generatedPassword: '',
+    revokedSessions: 0,
+  })
+}
+
+function clearResetDialog() {
+  Object.assign(resetDialog, {
+    target: null,
+    reason: '',
+    saving: false,
+    generatedPassword: '',
+    revokedSessions: 0,
+  })
+}
+
+async function submitPasswordReset() {
+  if (resetDialog.saving || !resetDialog.target) return
+  resetDialog.saving = true
+  try {
+    const res = await http.post<{ password: string; revoked_sessions: number }>(
+      `/payment-admin/merchant-users/${resetDialog.target.id}/password/reset`,
+      { reason: resetDialog.reason.trim() || undefined },
+    )
+    resetDialog.generatedPassword = res.password
+    resetDialog.revokedSessions = res.revoked_sessions
+    resetDialog.reason = ''
+    await load()
+  } catch {
+    // Keep the confirmation open for retry; the request interceptor displays the error.
+  } finally {
+    resetDialog.saving = false
+  }
+}
+
+async function copyGeneratedPassword() {
+  const value = resetDialog.generatedPassword
+  if (!value) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+      ElMessage.success('密码已复制')
+      return
+    }
+  } catch {
+    // Insecure origins may expose the API but block writes; use the local fallback below.
+  }
+  const area = document.createElement('textarea')
+  area.value = value
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.left = '-9999px'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.focus()
+  area.select()
+  let copied = false
+  try {
+    copied = document.execCommand('copy')
+  } catch {
+    copied = false
+  }
+  document.body.removeChild(area)
+  if (copied) ElMessage.success('密码已复制')
+  else ElMessage.warning('复制失败，请手动选择密码复制')
+}
+
 onMounted(load)
 </script>
 
 <style scoped>
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 24px;
+  white-space: nowrap;
+}
+.row-actions :deep(.el-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  margin-left: 0;
+  padding: 0;
+  line-height: 24px;
+}
+.row-actions :deep(.el-dropdown) {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  line-height: 24px;
+}
+.password-caret {
+  margin-left: 3px;
+  font-size: 11px;
+}
 .sub {
   font-size: 11px;
   color: #939c96;
@@ -315,5 +687,22 @@ onMounted(load)
 .dialog-target {
   margin: 14px 0 0;
   font-weight: 500;
+}
+.dialog-note {
+  margin: 8px 0 0;
+  color: #a15c00;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.generated-password :deep(.el-input__inner) {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+.password-tip {
+  margin: 10px 0 0;
+  color: #737b76;
+  font-size: 12px;
+  line-height: 1.7;
 }
 </style>

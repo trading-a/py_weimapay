@@ -35,6 +35,12 @@ from app.models import (
     User,
 )
 from app.services.app_scope import resolve_app_filter, resolve_app_scope
+from app.services.auth import (
+    generate_password,
+    hash_password,
+    validate_password,
+    verify_password,
+)
 from app.services.control import (
     ensure_first_app,
     republish_all,
@@ -146,6 +152,71 @@ def _merchant_user_view(user: User, memberships: list[dict]) -> dict:
     }
 
 
+def _merchant_user_or_404(db: Session, user_id: int) -> User:
+    user = db.get(User, user_id)
+    if (
+        user is None
+        or db.scalar(
+            select(MerchantMember.id).where(MerchantMember.user_id == user_id).limit(1)
+        )
+        is None
+    ):
+        raise NotFoundError("商户用户不存在")
+    return user
+
+
+def _merchant_password_reason(payload: dict[str, Any] | None) -> str:
+    raw = (payload or {}).get("reason")
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise BusinessError("操作备注格式不正确")
+    reason = raw.strip()
+    if len(reason) > 500:
+        raise BusinessError("操作备注不能超过 500 个字符")
+    return reason
+
+
+def _set_merchant_user_password(db: Session, user: User, password: str) -> int:
+    new_hash = hash_password(password)
+    revoked = 0
+    revoked_at = now_utc()
+    for browser_session in db.scalars(
+        select(BrowserSession).where(
+            BrowserSession.user_id == user.id,
+            BrowserSession.revoked_at.is_(None),
+        )
+    ):
+        browser_session.revoked_at = revoked_at
+        revoked += 1
+    user.password_hash = new_hash
+    return revoked
+
+
+def _audit_merchant_password_change(
+    db: Session,
+    auth: AuthContext,
+    request: Request,
+    user: User,
+    *,
+    action: str,
+    reason: str,
+    revoked_sessions: int,
+) -> None:
+    detail = f"{user.email}；吊销会话 {revoked_sessions} 个"
+    if reason:
+        detail += f"；备注：{reason}"
+    _audit(
+        db,
+        auth,
+        action,
+        target_type="merchant_user",
+        target_id=str(user.id),
+        detail=detail,
+        request=request,
+    )
+
+
 def _enrich_payment(db: Session, payment: Payment) -> dict:
     data = serialize_payment(payment)
     merchant = db.get(Merchant, payment.merchant_id)
@@ -153,6 +224,7 @@ def _enrich_payment(db: Session, payment: Payment) -> dict:
     data["merchant_name"] = merchant.name if merchant else "未知商户"
     data["app_name"] = app.name if app else payment.app_public_id
     data["app_public_id"] = payment.app_public_id
+    data["fee_bps"] = payment.fee_bps
     return data
 
 
@@ -499,15 +571,7 @@ def edit_merchant_user_status(
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:merchant_user:manage")),
 ):
-    user = db.get(User, user_id)
-    if (
-        user is None
-        or db.scalar(
-            select(MerchantMember.id).where(MerchantMember.user_id == user_id).limit(1)
-        )
-        is None
-    ):
-        raise NotFoundError("商户用户不存在")
+    user = _merchant_user_or_404(db, user_id)
     status = str(payload.get("status") or "")
     if status not in MERCHANT_USER_STATUSES:
         raise BusinessError("用户状态不正确")
@@ -539,6 +603,79 @@ def edit_merchant_user_status(
     return success(
         _merchant_user_view(user, memberships.get(user.id, [])),
         "商户用户已停用" if status == "disabled" else "商户用户已启用",
+    )
+
+
+@router.put("/merchant-users/{user_id}/password", summary="修改商户用户密码")
+@operation_log(
+    module="商户用户",
+    action="修改商户用户密码",
+    perm_code="payment:merchant_user:password",
+)
+def change_merchant_user_password(
+    request: Request,
+    user_id: int,
+    payload: dict[str, Any],
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant_user:password")),
+):
+    user = _merchant_user_or_404(db, user_id)
+    new_password = payload.get("password")
+    if not isinstance(new_password, str) or not new_password:
+        raise BusinessError("请输入新密码")
+    validate_password(new_password)
+    if verify_password(new_password, user.password_hash):
+        raise BusinessError("新密码不能与当前密码相同")
+    reason = _merchant_password_reason(payload)
+    revoked = _set_merchant_user_password(db, user, new_password)
+    _audit_merchant_password_change(
+        db,
+        auth,
+        request,
+        user,
+        action="merchant_user.password_change",
+        reason=reason,
+        revoked_sessions=revoked,
+    )
+    db.commit()
+    return success({"revoked_sessions": revoked}, "密码已修改")
+
+
+@router.post("/merchant-users/{user_id}/password/reset", summary="重置商户用户密码")
+@operation_log(
+    module="商户用户",
+    action="重置商户用户密码",
+    perm_code="payment:merchant_user:password",
+)
+def reset_merchant_user_password(
+    request: Request,
+    user_id: int,
+    response: Response,
+    payload: dict[str, Any] | None = None,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant_user:password")),
+):
+    user = _merchant_user_or_404(db, user_id)
+    reason = _merchant_password_reason(payload)
+    generated = generate_password()
+    while verify_password(generated, user.password_hash):
+        generated = generate_password()
+    revoked = _set_merchant_user_password(db, user, generated)
+    _audit_merchant_password_change(
+        db,
+        auth,
+        request,
+        user,
+        action="merchant_user.password_reset",
+        reason=reason,
+        revoked_sessions=revoked,
+    )
+    db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return success(
+        {"password": generated, "revoked_sessions": revoked},
+        "密码已重置，请立即转交商户",
     )
 
 

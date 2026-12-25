@@ -43,7 +43,10 @@ PAYMENT_MENUS = [
                 "icon": "UserFilled",
                 "permission": "payment:merchant_user:list",
                 "sort": 2,
-                "buttons": [("停用/启用商户用户", "payment:merchant_user:manage")],
+                "buttons": [
+                    ("停用/启用商户用户", "payment:merchant_user:manage"),
+                    ("修改/重置商户用户密码", "payment:merchant_user:password"),
+                ],
             },
             {
                 "name": "支付渠道",

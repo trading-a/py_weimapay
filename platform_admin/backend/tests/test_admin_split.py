@@ -9,8 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from PIL import Image
 
+from admin_framework.core.constants import SUPERADMIN_ROLE_CODE
+from admin_framework.core.security import hash_password as admin_hash_password
 from admin_framework.db.session import SessionLocal as AdminSession
+from admin_framework.models.associations import role_menu, user_role
+from admin_framework.models.log import OperationLog
 from admin_framework.models.menu import Menu
+from admin_framework.models.role import Role
+from admin_framework.models.user import User as AdminUser
 from app.core.db import SessionLocal
 from app.core.frontend_host import mount_spa_frontend
 from app.core.timeutil import now_utc
@@ -21,6 +27,7 @@ from app.models import (
     BrowserSession,
     Merchant,
     MerchantApp,
+    MerchantMember,
     NotificationAttempt,
     NotificationJob,
     Payment,
@@ -28,7 +35,11 @@ from app.models import (
     Refund,
     User,
 )
-from app.services.auth import hash_password as business_hash_password
+from app.services.auth import (
+    hash_password as business_hash_password,
+    validate_password as validate_business_password,
+    verify_password as verify_business_password,
+)
 from app.services.control import create_app, create_merchant
 from app.services.payments import (
     confirm_payment,
@@ -42,6 +53,50 @@ def _admin_login(client):
     response = client.post(
         "/api/v1/auth/login",
         json={"username": "admin@weimapay.local", "password": "Admin@123456"},
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['data']['access_token']}"}
+
+
+def _limited_admin_headers(client, permissions: list[str]) -> dict[str, str]:
+    suffix = uuid.uuid4().hex[:8]
+    password = "Operator@123456"
+    with AdminSession() as db:
+        menus = list(
+            db.scalars(
+                select(Menu).where(
+                    Menu.permission.in_(permissions),
+                    Menu.deleted_at.is_(None),
+                    Menu.status == 1,
+                )
+            )
+        )
+        assert {menu.permission for menu in menus} == set(permissions)
+        role = Role(
+            name=f"商户用户运营-{suffix}",
+            code=f"merchant_user_operator_{suffix}",
+            status=1,
+            is_builtin=False,
+        )
+        user = AdminUser(
+            username=f"merchant-operator-{suffix}",
+            password=admin_hash_password(password),
+            nickname="商户用户运营",
+            status=1,
+            is_superadmin=False,
+        )
+        db.add_all([role, user])
+        db.flush()
+        db.execute(
+            role_menu.insert(),
+            [{"role_id": role.id, "menu_id": menu.id} for menu in menus],
+        )
+        db.execute(user_role.insert(), [{"user_id": user.id, "role_id": role.id}])
+        db.commit()
+        username = user.username
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": password},
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['data']['access_token']}"}
@@ -377,6 +432,296 @@ def test_admin_merchant_users_listing_and_status(admin_client, merchant_client, 
     assert restored_login.status_code == 200, restored_login.text
 
 
+def test_admin_merchant_password_permissions_and_target_scope(admin_client, env):
+    from scripts.seed_payment_menus import seed_payment_menus
+
+    seed_payment_menus()
+    headers = _admin_login(admin_client)
+    with SessionLocal() as db:
+        owner, _ = _new_owner_and_merchant(db, "密码权限")
+        db.commit()
+        owner_id = owner.id
+        original_hash = owner.password_hash
+        marker_id = db.scalar(select(User.id).where(User.email == env["marker_email"]))
+
+    base = f"/api/v1/payment-admin/merchant-users/{owner_id}/password"
+    assert admin_client.put(base, json={"password": "Changed@123456"}).status_code == 401
+    assert admin_client.post(f"{base}/reset", json={}).status_code == 401
+
+    limited = _limited_admin_headers(
+        admin_client,
+        ["payment:merchant_user:list", "payment:merchant_user:manage"],
+    )
+    listed = admin_client.get("/api/v1/payment-admin/merchant-users", headers=limited)
+    assert listed.status_code == 200, listed.text
+    forbidden_change = admin_client.put(
+        base, headers=limited, json={"password": "Changed@123456"}
+    )
+    assert forbidden_change.status_code == 403
+    forbidden_reset = admin_client.post(f"{base}/reset", headers=limited, json={})
+    assert forbidden_reset.status_code == 403
+    with SessionLocal() as db:
+        user = db.get(User, owner_id)
+        assert user.password_hash == original_hash
+        assert verify_business_password("Owner@123456", user.password_hash)
+
+    for target_id in (marker_id, 987654321):
+        not_merchant_user = admin_client.put(
+            f"/api/v1/payment-admin/merchant-users/{target_id}/password",
+            headers=headers,
+            json={"password": "Changed@123456"},
+        )
+        assert not_merchant_user.status_code == 404, not_merchant_user.text
+        reset_not_merchant_user = admin_client.post(
+            f"/api/v1/payment-admin/merchant-users/{target_id}/password/reset",
+            headers=headers,
+        )
+        assert reset_not_merchant_user.status_code == 404, reset_not_merchant_user.text
+
+
+def test_admin_merchant_password_modify_reset_and_sessions(admin_client, merchant_client, env):
+    headers = _admin_login(admin_client)
+    with SessionLocal() as db:
+        owner, merchant = _new_owner_and_merchant(db, "密码修改")
+        _, second_membership = create_merchant(
+            db,
+            name=f"密码修改二号-{uuid.uuid4().hex[:8]}",
+            owner_user_id=owner.id,
+        )
+        db.commit()
+        owner_id = owner.id
+        owner_email = owner.email
+        original_hash = owner.password_hash
+        membership_ids = [merchant.id, second_membership.merchant_id]
+
+    base = f"/api/v1/payment-admin/merchant-users/{owner_id}"
+    old_password = "Owner@123456"
+
+    for _ in range(2):
+        merchant_client.cookies.clear()
+        login = merchant_client.post(
+            "/api/auth/login", json={"email": owner_email, "password": old_password}
+        )
+        assert login.status_code == 200, login.text
+    with SessionLocal() as db:
+        active_before = list(
+            db.scalars(
+                select(BrowserSession).where(
+                    BrowserSession.user_id == owner_id,
+                    BrowserSession.revoked_at.is_(None),
+                )
+            )
+        )
+        assert len(active_before) == 2
+
+    invalid_passwords = (
+        "short1",
+        "OnlyLetters",
+        "12345678",
+        "密" * 30 + "a1",
+        old_password,
+    )
+    for bad_password in invalid_passwords:
+        invalid = admin_client.put(
+            f"{base}/password",
+            headers=headers,
+            json={"password": bad_password, "reason": "无效测试"},
+        )
+        assert invalid.status_code == 400, (bad_password, invalid.text)
+    with SessionLocal() as db:
+        user = db.get(User, owner_id)
+        assert user.password_hash == original_hash
+        assert (
+            len(
+                list(
+                    db.scalars(
+                        select(BrowserSession).where(
+                            BrowserSession.user_id == owner_id,
+                            BrowserSession.revoked_at.is_(None),
+                        )
+                    )
+                )
+            )
+            == 2
+        )
+
+    chosen_password = "Changed@654321"
+    changed = admin_client.put(
+        f"{base}/password",
+        headers=headers,
+        json={"password": chosen_password, "reason": "工单 A-1"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["data"] == {"revoked_sessions": 2}
+
+    with SessionLocal() as db:
+        user = db.get(User, owner_id)
+        assert user.status == "active"
+        assert verify_business_password(chosen_password, user.password_hash)
+        assert not verify_business_password(old_password, user.password_hash)
+        membership_rows = list(
+            db.scalars(
+                select(MerchantMember).where(MerchantMember.user_id == owner_id)
+            )
+        )
+        assert sorted(row.merchant_id for row in membership_rows) == sorted(membership_ids)
+        session_rows = list(
+            db.scalars(select(BrowserSession).where(BrowserSession.user_id == owner_id))
+        )
+        assert len(session_rows) == 2
+        assert all(row.revoked_at is not None for row in session_rows)
+        audit = db.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "merchant_user.password_change",
+                AuditLog.target_id == str(owner_id),
+            )
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit is not None
+        assert audit.actor_type == "platform_admin"
+        assert audit.target_type == "merchant_user"
+        assert audit.merchant_id is None
+        assert owner_email in audit.detail
+        assert "工单 A-1" in audit.detail
+        assert "吊销会话 2 个" in audit.detail
+        assert chosen_password not in audit.detail
+        assert user.password_hash not in audit.detail
+
+    with AdminSession() as db:
+        operation = db.scalar(
+            select(OperationLog)
+            .where(
+                OperationLog.action == "修改商户用户密码",
+                OperationLog.path == f"{base}/password",
+            )
+            .order_by(OperationLog.id.desc())
+        )
+        assert operation is not None
+        assert operation.status == 1
+        assert operation.perm_code == "payment:merchant_user:password"
+        assert chosen_password not in (operation.request_params or "")
+        assert '"password": "***"' in (operation.request_params or "")
+
+    merchant_client.cookies.clear()
+    old_login = merchant_client.post(
+        "/api/auth/login", json={"email": owner_email, "password": old_password}
+    )
+    assert old_login.status_code == 401
+    chosen_login = merchant_client.post(
+        "/api/auth/login", json={"email": owner_email, "password": chosen_password}
+    )
+    assert chosen_login.status_code == 200, chosen_login.text
+
+    reset = admin_client.post(
+        f"{base}/password/reset",
+        headers=headers,
+        json={"reason": "忘记密码"},
+    )
+    assert reset.status_code == 200, reset.text
+    assert reset.headers["cache-control"] == "no-store"
+    assert reset.headers["pragma"] == "no-cache"
+    generated = reset.json()["data"]["password"]
+    assert reset.json()["data"]["revoked_sessions"] == 1
+    assert len(generated) == 20
+    validate_business_password(generated)
+    assert generated != chosen_password
+
+    with SessionLocal() as db:
+        user = db.get(User, owner_id)
+        assert verify_business_password(generated, user.password_hash)
+        assert not verify_business_password(chosen_password, user.password_hash)
+        assert generated != user.password_hash
+        sessions = list(
+            db.scalars(select(BrowserSession).where(BrowserSession.user_id == owner_id))
+        )
+        assert len(sessions) == 3
+        assert all(row.revoked_at is not None for row in sessions)
+        audit = db.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "merchant_user.password_reset",
+                AuditLog.target_id == str(owner_id),
+            )
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit is not None
+        assert audit.actor_type == "platform_admin"
+        assert audit.merchant_id is None
+        assert owner_email in audit.detail
+        assert "忘记密码" in audit.detail
+        assert generated not in audit.detail
+    with AdminSession() as db:
+        operation = db.scalar(
+            select(OperationLog)
+            .where(
+                OperationLog.action == "重置商户用户密码",
+                OperationLog.path == f"{base}/password/reset",
+            )
+            .order_by(OperationLog.id.desc())
+        )
+        assert operation is not None
+        assert operation.status == 1
+        assert generated not in (operation.request_params or "")
+        assert chosen_password not in (operation.request_params or "")
+
+    merchant_client.cookies.clear()
+    generated_login = merchant_client.post(
+        "/api/auth/login", json={"email": owner_email, "password": generated}
+    )
+    assert generated_login.status_code == 200, generated_login.text
+    reset_again = admin_client.post(f"{base}/password/reset", headers=headers)
+    assert reset_again.status_code == 200, reset_again.text
+    second_generated = reset_again.json()["data"]["password"]
+    assert second_generated != generated
+    assert reset_again.json()["data"]["revoked_sessions"] == 1
+    validate_business_password(second_generated)
+    merchant_client.cookies.clear()
+    assert (
+        merchant_client.post(
+            "/api/auth/login", json={"email": owner_email, "password": generated}
+        ).status_code
+        == 401
+    )
+    assert (
+        merchant_client.post(
+            "/api/auth/login", json={"email": owner_email, "password": second_generated}
+        ).status_code
+        == 200
+    )
+
+    disabled = admin_client.patch(
+        f"{base}/status",
+        headers=headers,
+        json={"status": "disabled", "reason": "密码管理测试停用"},
+    )
+    assert disabled.status_code == 200, disabled.text
+    disabled_password = "Disabled@123456"
+    disabled_change = admin_client.put(
+        f"{base}/password",
+        headers=headers,
+        json={"password": disabled_password},
+    )
+    assert disabled_change.status_code == 200, disabled_change.text
+    assert disabled_change.json()["data"]["revoked_sessions"] == 0
+    merchant_client.cookies.clear()
+    blocked = merchant_client.post(
+        "/api/auth/login", json={"email": owner_email, "password": disabled_password}
+    )
+    assert blocked.status_code == 403
+    disabled_reset = admin_client.post(f"{base}/password/reset", headers=headers)
+    assert disabled_reset.status_code == 200, disabled_reset.text
+    disabled_generated = disabled_reset.json()["data"]["password"]
+    validate_business_password(disabled_generated)
+    merchant_client.cookies.clear()
+    still_blocked = merchant_client.post(
+        "/api/auth/login", json={"email": owner_email, "password": disabled_generated}
+    )
+    assert still_blocked.status_code == 403
+    with SessionLocal() as db:
+        assert db.get(User, owner_id).status == "disabled"
+
+
 def test_payment_menu_seed_includes_merchant_users(env):
     from scripts.seed_payment_menus import seed_payment_menus
 
@@ -392,6 +737,23 @@ def test_payment_menu_seed_includes_merchant_users(env):
             select(Menu).where(Menu.permission == "payment:merchant_user:manage")
         )
         assert button is not None
+        password_button = db.scalar(
+            select(Menu).where(Menu.permission == "payment:merchant_user:password")
+        )
+        assert password_button is not None
+        assert password_button.name == "修改/重置商户用户密码"
+        assert password_button.parent_id == menu.id
+        role = db.scalar(select(Role).where(Role.code == SUPERADMIN_ROLE_CODE))
+        assert role is not None
+        assert (
+            db.scalar(
+                select(role_menu.c.role_id).where(
+                    role_menu.c.role_id == role.id,
+                    role_menu.c.menu_id == password_button.id,
+                )
+            )
+            == role.id
+        )
 
 
 def _new_owner_and_merchant(db, label: str):
@@ -647,6 +1009,7 @@ def test_platform_business_scope_filters_lists_and_summaries(admin_client, env):
         )
         db.commit()
         app1_public, app2_public = app1.public_id, app2.public_id
+        app2_fee_bps = app2.fee_bps
         app2_db_id = app2.id
         app1_qr_id = db.scalar(
             select(QrCode.id).where(
@@ -695,6 +1058,7 @@ def test_platform_business_scope_filters_lists_and_summaries(admin_client, env):
     ).json()["data"]
     assert payments["total"] == 1
     assert payments["items"][0]["merchant_order_no"] == "PLATFORM-SCOPE-2"
+    assert payments["items"][0]["fee_bps"] == app2_fee_bps
 
     refunds = admin_client.get(
         f"{base}/refunds",

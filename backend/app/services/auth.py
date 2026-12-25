@@ -35,8 +35,28 @@ def validate_email(email: str) -> str:
 def validate_password(password: str) -> None:
     if len(password or "") < 8 or len(password) > 72:
         raise bad_request("密码长度需要在 8 到 72 个字符之间")
+    if len((password or "").encode("utf-8")) > 72:
+        raise bad_request("密码过长：UTF-8 编码后不能超过 72 个字节")
     if password.isalpha() or password.isdigit():
         raise bad_request("密码需要同时包含字母和数字")
+
+
+def generate_password(length: int = 20) -> str:
+    """Generate a strong random password that satisfies the merchant policy."""
+    if length < 8:
+        raise ValueError("生成的密码长度不能少于 8 位")
+    lower = "abcdefghjkmnpqrstuvwxyz"
+    upper = "ABCDEFGHJKMNPQRSTUVWXYZ"
+    digits = "23456789"
+    alphabet = lower + upper + digits
+    chars = [
+        secrets.choice(lower),
+        secrets.choice(upper),
+        secrets.choice(digits),
+    ]
+    chars.extend(secrets.choice(alphabet) for _ in range(length - len(chars)))
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
 
 
 def hash_password(password: str) -> str:

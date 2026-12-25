@@ -23,16 +23,73 @@
       />
     </div>
     <div class="table-panel">
-      <div class="toolbar"><span class="muted">共 {{ total }} 笔</span></div>
+      <div class="toolbar">
+        <span class="muted">共 {{ total }} 笔</span>
+        <span class="muted">点击订单行查看渠道尝试、退款和通知明细</span>
+      </div>
       <el-table :data="rows" v-loading="loading" @row-click="openDetail" style="cursor: pointer">
-        <el-table-column label="支付单 / 商户订单" min-width="215">
-          <template #default="{ row }"><b>{{ row.order_no }}</b><div class="sub">{{ row.merchant_order_no }} · {{ row.merchant_name }}</div></template>
+        <el-table-column label="支付单信息" min-width="245">
+          <template #default="{ row }">
+            <b>{{ row.order_no }}</b>
+            <div class="sub">支付单号 {{ row.payment_id }}</div>
+            <div class="sub">商户订单 {{ row.merchant_order_no }}</div>
+          </template>
         </el-table-column>
-        <el-table-column label="应用与渠道" min-width="170"><template #default="{ row }">{{ row.app_name }}<div class="sub">{{ channelLabel(row.channel) }}</div></template></el-table-column>
-        <el-table-column label="金额" width="100" align="right"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
-        <el-table-column label="已退" width="90" align="right"><template #default="{ row }">{{ row.refunded_amount ? money(row.refunded_amount) : '—' }}</template></el-table-column>
-        <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="tagType(row.status)">{{ paymentStatus[row.status] || row.status }}</el-tag></template></el-table-column>
-        <el-table-column label="创建时间" width="175"><template #default="{ row }">{{ dateTime(row.created_at) }}</template></el-table-column>
+        <el-table-column label="商户 / 应用" min-width="205">
+          <template #default="{ row }">
+            <div class="primary-line">{{ row.merchant_name }}</div>
+            <div class="sub">{{ row.app_name }}</div>
+            <div class="sub">应用 ID {{ row.app_public_id }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="商品描述" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.description || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="98">
+          <template #default="{ row }">
+            <el-tag :type="tagType(row.status)">{{ paymentStatus[row.status] || row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="渠道" width="95">
+          <template #default="{ row }">{{ channelLabel(row.channel) }}</template>
+        </el-table-column>
+        <el-table-column label="金额 / 平台费用" width="150" align="right">
+          <template #default="{ row }">
+            <b>{{ money(row.amount) }}</b>
+            <div class="sub">
+              费用 {{ row.fee_amount == null ? '—' : money(row.fee_amount) }}
+              <template v-if="row.fee_bps != null"> · {{ feeRate(row.fee_bps) }}</template>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="退款" width="135" align="right">
+          <template #default="{ row }">
+            <div>已退 {{ money(row.refunded_amount) }}</div>
+            <div class="sub">退款中 {{ money(row.refund_pending_amount) }}</div>
+            <div class="sub">
+              可退 {{ row.status === 'succeeded' ? money(remainingRefund(row)) : '—' }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="通知确认" width="95">
+          <template #default="{ row }">
+            <el-tag v-if="row.notify_acknowledged" type="success" size="small">已确认</el-tag>
+            <el-tag v-else-if="row.status === 'succeeded'" type="warning" size="small">未确认</el-tag>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="创建 / 过期" width="190">
+          <template #default="{ row }">
+            <div>{{ dateTime(row.created_at) }}</div>
+            <div class="sub">过期 {{ dateTime(row.expires_at) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="支付 / 结束" width="190">
+          <template #default="{ row }">
+            <div>{{ dateTime(row.paid_at) }}</div>
+            <div class="sub">结束 {{ dateTime(row.finalized_at) }}</div>
+          </template>
+        </el-table-column>
       </el-table>
       <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next" style="margin-top: 14px; justify-content: flex-end" @current-change="load" />
     </div>
@@ -41,16 +98,36 @@
       <div v-loading="detail.loading" v-if="detail.data" class="detail">
         <el-descriptions :column="3" border size="small">
           <el-descriptions-item label="商户">{{ detail.data.merchant_name }}</el-descriptions-item>
-          <el-descriptions-item label="应用">{{ detail.data.app_name }}</el-descriptions-item>
+          <el-descriptions-item label="应用">
+            {{ detail.data.app_name }}
+            <div class="sub">应用 ID {{ detail.data.app_public_id }}</div>
+          </el-descriptions-item>
           <el-descriptions-item label="状态"><el-tag :type="tagType(detail.data.status)">{{ paymentStatus[detail.data.status] || detail.data.status }}</el-tag></el-descriptions-item>
-          <el-descriptions-item label="金额">{{ money(detail.data.amount) }}</el-descriptions-item>
-          <el-descriptions-item label="平台费用">{{ detail.data.fee_amount == null ? '—' : money(detail.data.fee_amount) }}</el-descriptions-item>
-          <el-descriptions-item label="已退款">{{ money(detail.data.refunded_amount) }}</el-descriptions-item>
+          <el-descriptions-item label="支付单号">{{ detail.data.payment_id }}</el-descriptions-item>
           <el-descriptions-item label="商户订单号">{{ detail.data.merchant_order_no }}</el-descriptions-item>
           <el-descriptions-item label="渠道">{{ channelLabel(detail.data.channel) }}</el-descriptions-item>
+          <el-descriptions-item label="金额">{{ money(detail.data.amount) }}</el-descriptions-item>
+          <el-descriptions-item label="平台费用">
+            {{ detail.data.fee_amount == null ? '—' : money(detail.data.fee_amount) }}
+            <span v-if="detail.data.fee_bps != null" class="muted">（费率 {{ feeRate(detail.data.fee_bps) }}）</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="已退款">{{ money(detail.data.refunded_amount) }}</el-descriptions-item>
+          <el-descriptions-item label="退款中">{{ money(detail.data.refund_pending_amount) }}</el-descriptions-item>
+          <el-descriptions-item label="可退">
+            {{ detail.data.status === 'succeeded' ? money(remainingRefund(detail.data)) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="通知确认">
+            <el-tag v-if="notifyAckText(detail.data) !== '—'" size="small" :type="notifyAckType(detail.data)">
+              {{ notifyAckText(detail.data) }}
+            </el-tag>
+            <span v-else class="muted">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="商品描述" :span="3">{{ detail.data.description || '—' }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ dateTime(detail.data.created_at) }}</el-descriptions-item>
           <el-descriptions-item label="支付时间">{{ dateTime(detail.data.paid_at) }}</el-descriptions-item>
-          <el-descriptions-item label="通知确认">{{ detail.data.notify_acknowledged ? '已确认' : '未确认' }}</el-descriptions-item>
+          <el-descriptions-item label="结束时间">{{ dateTime(detail.data.finalized_at) }}</el-descriptions-item>
+          <el-descriptions-item label="过期时间">{{ dateTime(detail.data.expires_at) }}</el-descriptions-item>
+          <el-descriptions-item label="最近更新">{{ dateTime(detail.data.updated_at) }}</el-descriptions-item>
         </el-descriptions>
 
         <div class="detail-actions" v-if="detail.data.can_refund">
@@ -117,6 +194,26 @@ const dates = ref<[string, string] | null>(null)
 const detail = reactive<any>({ visible: false, loading: false, data: null })
 const refund = reactive<any>({ visible: false, amount: '', reason: '', saving: false })
 
+function feeRate(bps: number | null | undefined) {
+  return bps == null ? '—' : `${(bps / 100).toFixed(2)}%`
+}
+
+function remainingRefund(payment: any) {
+  return Math.max(
+    (payment.amount || 0) - (payment.refunded_amount || 0) - (payment.refund_pending_amount || 0),
+    0,
+  )
+}
+
+function notifyAckText(payment: any) {
+  if (payment.notify_acknowledged) return '已确认'
+  return payment.status === 'succeeded' ? '未确认' : '—'
+}
+
+function notifyAckType(payment: any) {
+  return payment.notify_acknowledged ? 'success' : 'warning'
+}
+
 async function load() {
   loading.value = true
   try {
@@ -162,6 +259,7 @@ const scope = useBusinessScope(load)
 
 <style scoped>
 .sub { font-size: 11px; color: #939c96; margin-top: 3px; }
+.primary-line { font-weight: 500; }
 .detail h4 { margin: 24px 0 10px; color: #334b3e; }
 .detail-actions { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
 </style>
