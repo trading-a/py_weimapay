@@ -753,6 +753,7 @@ def _payment_filters(
     q: str | None,
     channel: str | None,
     app_id: int | None = None,
+    qrcode_public_id: str | None = None,
 ):
     stmt = _payment_scope(stmt, ctx)
     if app_id is not None:
@@ -763,6 +764,8 @@ def _payment_filters(
         stmt = stmt.where(Payment.status == status)
     if channel:
         stmt = stmt.where(Payment.channel == channel)
+    if qrcode_public_id:
+        stmt = stmt.where(Payment.qrcode_public_id == qrcode_public_id.strip())
     if q:
         term = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -783,6 +786,7 @@ def payments(
     date_from: str | None = None,
     date_to: str | None = None,
     app_public_id: str | None = None,
+    qrcode_public_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     ctx: AuthContext = Depends(get_auth),
@@ -797,7 +801,9 @@ def payments(
         merchant_id=None if ctx.is_platform else ctx.merchant_id,
     )
     base = select(Payment)
-    base = _payment_filters(base, ctx, status, q, channel, app.id if app else None)
+    base = _payment_filters(
+        base, ctx, status, q, channel, app.id if app else None, qrcode_public_id
+    )
     if date_from:
         try:
             base = base.where(Payment.created_at >= local_day_start_utc(date_from))
@@ -1167,10 +1173,14 @@ def app_push_detail(
             "public_id": payment.public_id,
             "order_no": payment.order_no,
             "merchant_order_no": payment.merchant_order_no,
+            "order_amount": payment.order_amount,
             "amount": payment.amount,
             "currency": payment.currency,
             "status": payment.status,
             "channel_type": payment.channel_type,
+            "qrcode_public_id": payment.qrcode_public_id,
+            "qrcode_name": payment.qrcode_name,
+            "qr_mode": payment.qr_mode,
             "notify_url": redact_notification_url(payment.notify_url),
             "notify_acknowledged": payment.notify_acknowledged,
             "paid_at": iso_utc(payment.paid_at),

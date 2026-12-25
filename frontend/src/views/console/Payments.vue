@@ -170,8 +170,14 @@ onMounted(() => { void loadChannels() })
             <el-tag :type="channelTag(row.channel)" size="small" effect="plain">{{ channelName(row.channel) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="订单金额" width="126" align="right" header-align="right" class-name="console-numeric-column">
-          <template #default="{ row }"><b class="console-number">{{ money(row.amount) }}</b></template>
+        <el-table-column label="收款二维码" min-width="150">
+          <template #default="{ row }">
+            <span>{{ row.qrcode_name || '—' }}</span>
+            <span v-if="row.qrcode_public_id" class="console-cell-sub console-mono">{{ row.qrcode_public_id }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="实付金额" width="126" align="right" header-align="right" class-name="console-numeric-column">
+          <template #default="{ row }"><b class="console-number">{{ money(row.amount) }}</b><span v-if="row.order_amount && row.order_amount !== row.amount" class="console-cell-sub">下单 {{ money(row.order_amount) }}</span></template>
         </el-table-column>
         <el-table-column label="已退金额" width="126" align="right" header-align="right" class-name="console-numeric-column">
           <template #default="{ row }">

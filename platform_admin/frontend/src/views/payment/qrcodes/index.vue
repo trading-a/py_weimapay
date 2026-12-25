@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <div><h2>二维码资产</h2><p>平台管理员可维护所有商户的二维码图片和识别信息；每张二维码必须且只能归属一个应用。</p></div>
+      <div><h2>二维码资产</h2><p>平台管理员可维护所有商户的二维码图片和识别信息；每张二维码必须且只能归属一个应用。启用且填写了支付内容的码会用于新订单的托管收银台，支付单会记录所选二维码 ID 和名称快照。</p></div>
       <el-button type="primary" :disabled="scope.apps.value.find((app) => app.public_id === scope.appPublicId.value)?.status === 'disabled'" title="停用应用不能新增二维码" @click="openCreate">新增二维码</el-button>
     </div>
     <el-alert type="info" :closable="false" show-icon title="识别结果只用于资产核对，不用于支付确认；支付仍以正式渠道验签结果为准。" style="margin-bottom: 14px" />

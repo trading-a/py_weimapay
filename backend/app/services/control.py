@@ -23,6 +23,7 @@ from app.models import (
     Merchant,
     MerchantApp,
     MerchantMember,
+    QrCode,
     User,
 )
 from app.services.permissions import (
@@ -178,6 +179,7 @@ def serialize_app(db: Session, app: MerchantApp) -> dict:
 
 
 def publish_app(db: Session, app: MerchantApp) -> AppPublication:
+    db.flush()
     merchant = get_merchant(db, app.merchant_id)
     channels = list(
         db.scalars(
@@ -188,6 +190,27 @@ def publish_app(db: Session, app: MerchantApp) -> AppPublication:
     )
     allowed = parse_list(app.allowed_channels)
     selected_channels = [c for c in channels if not allowed or c.code in allowed]
+    channel_types = {c.code: c.channel_type for c in selected_channels}
+    qrcodes = []
+    for qr in db.scalars(
+        select(QrCode)
+        .where(QrCode.app_id == app.id, QrCode.status == "active")
+        .order_by(QrCode.id)
+    ):
+        content = (qr.content or "").strip() or (qr.decoded_text or "").strip()
+        if not content or qr.channel not in channel_types:
+            continue
+        qrcodes.append(
+            {
+                "public_id": qr.public_id,
+                "name": qr.name,
+                "channel": qr.channel,
+                "channel_type": channel_types[qr.channel],
+                "amount_mode": qr.amount_mode,
+                "fixed_amount": qr.fixed_amount,
+                "content": content,
+            }
+        )
     domains = _validation_domains(app)
     snapshot = {
         "v": 1,
@@ -209,6 +232,7 @@ def publish_app(db: Session, app: MerchantApp) -> AppPublication:
             }
             for c in selected_channels
         ],
+        "qrcodes": qrcodes,
     }
     published = db.get(AppPublication, app.id)
     if published is None:
@@ -251,6 +275,13 @@ def republish_merchant(db: Session, merchant_id: int) -> None:
 def republish_all(db: Session) -> None:
     for app in db.scalars(select(MerchantApp)):
         publish_app(db, app)
+
+
+def republish_apps(db: Session, app_ids: list[int | None]) -> None:
+    for app_id in sorted({item for item in app_ids if item is not None}):
+        app = db.get(MerchantApp, app_id)
+        if app is not None:
+            publish_app(db, app)
 
 
 def _optional_domain_from_url(url: str, domains: list[str]) -> list[str]:

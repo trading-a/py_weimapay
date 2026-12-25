@@ -103,10 +103,15 @@ def create_payment(
     *,
     merchant_order_no: str,
     amount: int,
+    payable_amount: int | None = None,
     currency: str,
     description: str,
     channel: str | None = None,
     channel_type: int | None = None,
+    qrcode_public_id: str | None = None,
+    qrcode_name: str = "",
+    qr_mode: str | None = None,
+    active_amount_key: str | None = None,
     param: str = "",
     notify_url: str = "",
     return_url: str = "",
@@ -118,6 +123,9 @@ def create_payment(
         raise bad_request("商户订单号不能为空且不能超过 128 个字符")
     if amount <= 0:
         raise bad_request("金额必须大于零")
+    collected = amount if payable_amount is None else payable_amount
+    if collected <= 0:
+        raise bad_request("实付金额必须大于零")
     if currency != "CNY":
         raise bad_request("首版仅支持 CNY")
     snap = snapshot_of(publication)
@@ -156,11 +164,16 @@ def create_payment(
         merchant_order_no=merchant_order_no,
         param=param[:500],
         description=description[:200],
-        amount=amount,
+        order_amount=amount,
+        amount=collected,
         currency=currency,
         status="pending",
         channel=channel,
         channel_type=channel_type,
+        qrcode_public_id=qrcode_public_id,
+        qrcode_name=(qrcode_name or "")[:100],
+        qr_mode=qr_mode,
+        active_amount_key=active_amount_key,
         notify_url=notify_url,
         return_url=return_url,
         extra_data=extra_data,
@@ -174,9 +187,57 @@ def create_payment(
     try:
         db.flush()
     except IntegrityError as exc:
+        if active_amount_key is not None:
+            # 调用方在保存点内创建扫码支付，需要识别并重试金额占用冲突。
+            raise
         db.rollback()
         raise conflict("商户订单号已存在", "ORDER_NO_EXISTS") from exc
     return payment
+
+
+MAX_SCAN_AMOUNT = 1_000_000
+MAX_SCAN_AMOUNT_ATTEMPTS = 1000
+
+
+def has_personal_qr_channel(publication: AppPublication, channel_type: int) -> bool:
+    for channel in snapshot_of(publication).get("channels", []):
+        if (
+            channel.get("provider") == "personal_qr"
+            and channel.get("enabled", True)
+            and int(channel.get("channel_type") or 0) == channel_type
+        ):
+            return True
+    return False
+
+
+def scan_qrcode_candidates(
+    publication: AppPublication, channel_type: int
+) -> tuple[list[dict], list[dict]]:
+    snap = snapshot_of(publication)
+    channels = {
+        channel["code"]: channel
+        for channel in snap.get("channels", [])
+        if channel.get("provider") == "personal_qr"
+        and channel.get("enabled", True)
+        and int(channel.get("channel_type") or 0) == channel_type
+    }
+    any_codes: list[dict] = []
+    fixed_codes: list[dict] = []
+    for raw in snap.get("qrcodes", []):
+        channel = channels.get(raw.get("channel"))
+        content = str(raw.get("content") or "").strip()
+        if channel is None or not content:
+            continue
+        item = {
+            **raw,
+            "content": content,
+            "channel_type": channel.get("channel_type"),
+        }
+        if item.get("amount_mode") == "any":
+            any_codes.append(item)
+        elif item.get("amount_mode") == "fixed":
+            fixed_codes.append(item)
+    return any_codes, fixed_codes
 
 
 def payment_by_public_id(db: Session, payment_id: str) -> Payment:
@@ -232,10 +293,10 @@ def payment_fields(payment: Payment, publication: AppPublication) -> dict:
         "payId": payment.merchant_order_no,
         "orderId": payment.order_no,
         "payType": payment.channel_type or 0,
-        "price": amount_text(payment.amount),
+        "price": amount_text(payment.order_amount),
         "reallyPrice": amount_text(payment.amount),
         "payUrl": pay_url(payment),
-        "isAuto": 0,
+        "isAuto": 1 if payment.qr_mode == "any" else 0,
         "state": interface_state(payment),
         "timeOut": int(snapshot_of(publication).get("timeout_minutes", 5)),
         "date": int(calendar.timegm(payment.created_at.timetuple())),
@@ -265,14 +326,15 @@ def _append_query(url: str, params: dict) -> str:
 def callback_params(
     payment: Payment, publication: AppPublication, key: str
 ) -> dict[str, str]:
-    price = amount_text(payment.amount)
+    price = amount_text(payment.order_amount)
+    really_price = amount_text(payment.amount)
     params = {
         "mid": str(publication.mid or ""),
         "payId": payment.merchant_order_no,
         "param": payment.param,
         "type": str(payment.channel_type or ""),
         "price": price,
-        "reallyPrice": price,
+        "reallyPrice": really_price,
     }
     params["sign"] = sign_params(params, key)
     return params
@@ -301,11 +363,15 @@ def serialize_payment(payment: Payment) -> dict:
         "order_no": payment.order_no,
         "merchant_order_no": payment.merchant_order_no,
         "description": payment.description,
+        "order_amount": payment.order_amount,
         "amount": payment.amount,
         "currency": payment.currency,
         "status": payment.status,
         "channel": payment.channel,
         "channel_type": payment.channel_type,
+        "qrcode_public_id": payment.qrcode_public_id,
+        "qrcode_name": payment.qrcode_name,
+        "qr_mode": payment.qr_mode,
         "fee_amount": payment.fee_amount,
         "refunded_amount": payment.refunded_amount,
         "refund_pending_amount": payment.refund_pending_amount,
@@ -386,6 +452,7 @@ def start_attempt(
     *,
     channel_code: str | None = None,
     channel_type: int | None = None,
+    context: dict | None = None,
 ) -> PaymentAttempt:
     db.refresh(payment)
     existing = get_active_attempt(db, payment)
@@ -398,6 +465,7 @@ def start_attempt(
     if now_utc() >= payment.expires_at:
         payment.status = "expired"
         payment.finalized_at = now_utc()
+        payment.active_amount_key = None
         payment.version += 1
         db.flush()
         raise conflict("支付单已过期", "PAYMENT_EXPIRED")
@@ -446,11 +514,124 @@ def start_attempt(
         created_at=now,
         updated_at=now,
     )
-    payload = provider.create_payment(payment, attempt, channel)
+    payload = provider.create_payment(payment, attempt, channel, context=context)
     attempt.pay_payload = json.dumps(payload, ensure_ascii=False)
     db.add(attempt)
     db.flush()
     return attempt
+
+
+def _scan_payment_exists(
+    db: Session, publication: AppPublication, merchant_order_no: str
+) -> bool:
+    return (
+        db.scalar(
+            select(Payment.id).where(
+                Payment.app_id == publication.app_id,
+                Payment.merchant_order_no == merchant_order_no,
+            )
+        )
+        is not None
+    )
+
+
+def create_scan_payment(
+    db: Session,
+    publication: AppPublication,
+    *,
+    merchant_order_no: str,
+    amount: int,
+    currency: str,
+    description: str,
+    channel_type: int,
+    param: str = "",
+    notify_url: str = "",
+    return_url: str = "",
+    expires_in: int | None = None,
+) -> tuple[Payment, PaymentAttempt]:
+    """按旧平台规则选个人收款码，分配唯一实付金额并立即创建支付尝试。"""
+    any_codes, fixed_codes = scan_qrcode_candidates(publication, channel_type)
+    if not any_codes and not fixed_codes:
+        raise conflict("未配置可用收款二维码", "QRCODE_UNAVAILABLE")
+
+    if any_codes:
+        for offset in range(MAX_SCAN_AMOUNT_ATTEMPTS):
+            payable = amount + offset
+            if payable > MAX_SCAN_AMOUNT:
+                break
+            qrcode = secrets.choice(any_codes)
+            try:
+                with db.begin_nested():
+                    payment = create_payment(
+                        db,
+                        publication,
+                        merchant_order_no=merchant_order_no,
+                        amount=amount,
+                        payable_amount=payable,
+                        currency=currency,
+                        description=description,
+                        channel=qrcode["channel"],
+                        channel_type=channel_type,
+                        qrcode_public_id=qrcode["public_id"],
+                        qrcode_name=qrcode.get("name") or "",
+                        qr_mode="any",
+                        active_amount_key=f"{publication.app_id}:{channel_type}:{payable}",
+                        param=param,
+                        notify_url=notify_url,
+                        return_url=return_url,
+                        expires_in=expires_in,
+                    )
+                    attempt = start_attempt(
+                        db,
+                        payment,
+                        publication,
+                        channel_code=qrcode["channel"],
+                        context={"qrcode": qrcode},
+                    )
+                return payment, attempt
+            except IntegrityError:
+                if _scan_payment_exists(db, publication, merchant_order_no):
+                    raise conflict("商户订单号已存在", "ORDER_NO_EXISTS")
+                continue
+        raise conflict("当前支付方式拥挤，请稍后重试", "AMOUNT_BUSY")
+
+    matching = [item for item in fixed_codes if item.get("fixed_amount") == amount]
+    if not matching:
+        raise conflict("该订单金额没有对应的固定金额收款二维码", "QRCODE_UNAVAILABLE")
+    qrcode = secrets.choice(matching)
+    try:
+        with db.begin_nested():
+            payment = create_payment(
+                db,
+                publication,
+                merchant_order_no=merchant_order_no,
+                amount=amount,
+                payable_amount=amount,
+                currency=currency,
+                description=description,
+                channel=qrcode["channel"],
+                channel_type=channel_type,
+                qrcode_public_id=qrcode["public_id"],
+                qrcode_name=qrcode.get("name") or "",
+                qr_mode="fixed",
+                active_amount_key=f"{publication.app_id}:{channel_type}:{amount}",
+                param=param,
+                notify_url=notify_url,
+                return_url=return_url,
+                expires_in=expires_in,
+            )
+            attempt = start_attempt(
+                db,
+                payment,
+                publication,
+                channel_code=qrcode["channel"],
+                context={"qrcode": qrcode},
+            )
+        return payment, attempt
+    except IntegrityError:
+        if _scan_payment_exists(db, publication, merchant_order_no):
+            raise conflict("商户订单号已存在", "ORDER_NO_EXISTS")
+        raise conflict("该固定金额正在支付中，请稍后重试", "AMOUNT_BUSY")
 
 
 def _notification_url(publication: AppPublication) -> tuple[str, dict]:
@@ -514,6 +695,7 @@ def confirm_payment(
         )
         .values(
             status="succeeded",
+            active_amount_key=None,
             paid_at=now,
             finalized_at=now,
             updated_at=now,
@@ -582,6 +764,7 @@ def close_payment(db: Session, payment: Payment) -> Payment:
         .values(
             status="canceled",
             active_attempt_id=None,
+            active_amount_key=None,
             finalized_at=now,
             updated_at=now,
             version=payment.version + 1,
@@ -628,6 +811,7 @@ def expire_due_payments(db: Session, *, limit: int = 50) -> int:
             .values(
                 status="expired",
                 active_attempt_id=None,
+                active_amount_key=None,
                 finalized_at=now,
                 updated_at=now,
                 version=payment.version + 1,
@@ -715,6 +899,13 @@ def create_refund(
         db.rollback()
         raise conflict("商户退款号已存在", "REFUND_NO_CONFLICT") from exc
     attempt = get_active_attempt(db, payment)
+    if attempt is None:
+        attempt = db.scalar(
+            select(PaymentAttempt)
+            .where(PaymentAttempt.payment_id == payment.id)
+            .order_by(PaymentAttempt.id.desc())
+            .limit(1)
+        )
     provider = get_provider(attempt.provider if attempt else "test")
     ok, provider_refund_id, failure = provider.refund(payment, refund)
     complete_refund(

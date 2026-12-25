@@ -17,7 +17,9 @@ from app.models import AppPublication
 from app.services.payments import (
     assert_payable,
     create_payment,
+    create_scan_payment,
     get_publication_by_mid,
+    has_personal_qr_channel,
     payment_fields,
     signed_return_url,
     money_from_decimal,
@@ -118,19 +120,21 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
         return interface_error(exc.message)
     try:
         assert_payable(publication)
-        payment = create_payment(
-            db,
-            publication,
-            merchant_order_no=pay_id,
-            amount=amount,
-            currency="CNY",
-            description=param[:200],
-            channel_type=channel_type,
-            param=param,
-            notify_url=params.get("notifyUrl") or "",
-            return_url=params.get("returnUrl") or "",
-            expires_in=int(snap.get("timeout_minutes", 5)) * 60,
-        )
+        order_kwargs = {
+            "merchant_order_no": pay_id,
+            "amount": amount,
+            "currency": "CNY",
+            "description": param[:200],
+            "channel_type": channel_type,
+            "param": param,
+            "notify_url": params.get("notifyUrl") or "",
+            "return_url": params.get("returnUrl") or "",
+            "expires_in": int(snap.get("timeout_minutes", 5)) * 60,
+        }
+        if has_personal_qr_channel(publication, channel_type):
+            payment, _attempt = create_scan_payment(db, publication, **order_kwargs)
+        else:
+            payment = create_payment(db, publication, **order_kwargs)
         db.commit()
     except AppError as exc:
         db.rollback()
@@ -198,4 +202,3 @@ def pay_info(orderId: str, db: Session = Depends(get_db)):  # noqa: N803 - proto
 @router.get("/getpayurl")
 def get_pay_url() -> PlainTextResponse:
     return PlainTextResponse(urlsplit(get_settings().gateway_public_url).netloc)
-

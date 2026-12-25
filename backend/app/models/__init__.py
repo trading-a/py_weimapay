@@ -204,8 +204,21 @@ class Payment(TimeColumns, GatewayBase):
     __tablename__ = "pay_payments"
     __table_args__ = (
         UniqueConstraint("app_id", "merchant_order_no", name="uq_payment_app_order"),
+        UniqueConstraint("active_amount_key", name="uq_payment_active_amount"),
         Index("ix_payment_merchant_created", "merchant_id", "created_at"),
         Index("ix_payment_status_expires", "status", "expires_at"),
+        Index(
+            "ix_payment_qrcode_merchant_paid",
+            "merchant_id",
+            "qrcode_public_id",
+            "paid_at",
+        ),
+        Index(
+            "ix_payment_qrcode_app_created",
+            "app_id",
+            "qrcode_public_id",
+            "created_at",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -217,11 +230,16 @@ class Payment(TimeColumns, GatewayBase):
     merchant_order_no: Mapped[str] = mapped_column(String(128), nullable=False)
     param: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     description: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    order_amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(8), default="CNY", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)
     channel: Mapped[str | None] = mapped_column(String(40), nullable=True)
     channel_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    qrcode_public_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    qrcode_name: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    qr_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    active_amount_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
     notify_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     return_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     extra_data: Mapped[str] = mapped_column(Text, default="", nullable=False)

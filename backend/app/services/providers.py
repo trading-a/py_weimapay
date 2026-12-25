@@ -10,7 +10,9 @@ class PaymentProvider:
 
     name = "test"
 
-    def create_payment(self, payment, attempt, channel: dict) -> dict:  # noqa: ANN001
+    def create_payment(
+        self, payment, attempt, channel: dict, context: dict | None = None  # noqa: ANN001
+    ) -> dict:
         raise NotImplementedError
 
     def cancel_payment(self, payment, attempt) -> bool:  # noqa: ANN001
@@ -23,7 +25,9 @@ class PaymentProvider:
 class TestProvider(PaymentProvider):
     name = "test"
 
-    def create_payment(self, payment, attempt, channel: dict) -> dict:
+    def create_payment(
+        self, payment, attempt, channel: dict, context: dict | None = None  # noqa: ANN001
+    ) -> dict:
         amount_text = f"{payment.amount / 100:.2f}"
         return {
             "kind": "test",
@@ -40,7 +44,42 @@ class TestProvider(PaymentProvider):
         return True, f"test_refund_{refund.id}", ""
 
 
-PROVIDERS: dict[str, PaymentProvider] = {"test": TestProvider()}
+class PersonalQrProvider(PaymentProvider):
+    """旧平台兼容的商户个人收款码：平台只展示商户码，到账由监控端上报确认。"""
+
+    name = "personal_qr"
+
+    def create_payment(
+        self, payment, attempt, channel: dict, context: dict | None = None  # noqa: ANN001
+    ) -> dict:
+        qrcode = (context or {}).get("qrcode")
+        if not isinstance(qrcode, dict) or not str(qrcode.get("content") or "").strip():
+            raise bad_request("未配置可用收款二维码")
+        return {
+            "kind": "personal_qr",
+            "channel": channel["code"],
+            "channel_type": channel.get("channel_type"),
+            "amount": f"{payment.amount / 100:.2f}",
+            "order_amount": f"{payment.order_amount / 100:.2f}",
+            "qr_id": qrcode["public_id"],
+            "qr_name": qrcode.get("name") or "",
+            "mode": qrcode.get("amount_mode") or "any",
+            "content": str(qrcode["content"]).strip(),
+            "message": "请使用对应支付 App 扫描商户收款码并支付页面显示的准确金额",
+        }
+
+    def cancel_payment(self, payment, attempt) -> bool:  # noqa: ANN001
+        # 个人收款码没有可远程撤销的渠道单，本地关闭即可。
+        return True
+
+    def refund(self, payment, refund) -> tuple[bool, str | None, str]:
+        return False, None, "个人收款码不支持在线退款，请线下处理"
+
+
+PROVIDERS: dict[str, PaymentProvider] = {
+    "test": TestProvider(),
+    "personal_qr": PersonalQrProvider(),
+}
 
 
 def get_provider(name: str) -> PaymentProvider:
@@ -59,4 +98,3 @@ def test_payload(channel: dict) -> str:
         },
         ensure_ascii=False,
     )
-

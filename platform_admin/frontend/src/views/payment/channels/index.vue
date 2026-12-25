@@ -1,13 +1,13 @@
 <template>
   <div class="page-container">
     <div class="page-header"><div><h2>支付渠道</h2><p>修改启用状态会重新发布所有商户应用配置；已有订单不受影响。</p></div></div>
-    <el-alert type="info" :closable="false" show-icon title="当前是开发和联调的测试渠道，不会产生真实扣款。正式渠道需完成适配器接入与认证。" style="margin-bottom: 16px" />
+    <el-alert type="info" :closable="false" show-icon title="测试渠道不会产生真实扣款；个人收款码由商户上传码并由监控端 AppPush 确认到账。两者都不是持牌收单渠道。" style="margin-bottom: 16px" />
     <div v-loading="loading" class="channel-grid">
       <el-card v-for="c in rows" :key="c.id" shadow="never">
         <div class="channel-head"><b>{{ c.display_name }}</b><el-tag :type="c.enabled ? 'success' : 'info'">{{ c.enabled ? '已启用' : '已停用' }}</el-tag></div>
         <code>{{ c.code }}</code>
         <div class="meta"><span>渠道类型</span><b>{{ c.channel_type || '—' }}</b></div>
-        <div class="meta"><span>适配器</span><b>{{ c.test_provider ? 'TestProvider（测试）' : c.provider }}</b></div>
+        <div class="meta"><span>适配器</span><el-select :model-value="c.provider" size="small" style="width: 180px" @change="(value: string) => setProvider(c, value)"><el-option label="TestProvider（测试）" value="test" /><el-option label="PersonalQrProvider（个人收款码）" value="personal_qr" /></el-select></div>
         <div class="meta"><span>渠道费率</span><b>{{ c.fee_bps }} bps</b></div>
         <el-button :type="c.enabled ? 'default' : 'primary'" style="margin-top: 14px; width: 100%" @click="toggle(c)">{{ c.enabled ? '停用渠道' : '启用渠道' }}</el-button>
       </el-card>
@@ -34,6 +34,15 @@ async function toggle(item: any) {
     await load()
   } catch (e: any) { if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '操作失败') }
 }
+async function setProvider(item: any, provider: string) {
+  if (provider === item.provider) return
+  try {
+    await ElMessageBox.confirm(`将“${item.display_name}”切换为${provider === 'personal_qr' ? '个人收款码（监控端确认）' : '测试渠道'}？已有订单不受影响，新订单将使用新适配器。`, '调整支付渠道适配器', { type: 'warning' })
+    await http.patch(`/payment-admin/channels/${item.id}`, { provider })
+    ElMessage.success('渠道适配器已更新')
+    await load()
+  } catch (e: any) { if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '操作失败') }
+}
 onMounted(load)
 </script>
 
@@ -45,4 +54,3 @@ onMounted(load)
 .meta b { color: #273d33; }
 @media (max-width: 1000px) { .channel-grid { grid-template-columns: 1fr 1fr; } }
 </style>
-

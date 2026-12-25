@@ -70,9 +70,9 @@ onMounted(() => { void load() })
 
       <section class="console-card payment-hero">
         <div class="payment-hero__amount">
-          <span>订单金额</span>
+          <span>实付金额</span>
           <strong>{{ money(payment.amount) }}</strong>
-          <small class="console-muted">应付金额</small>
+          <small class="console-muted">下单金额 {{ money(payment.order_amount) }}</small>
         </div>
         <div class="payment-hero__summary">
           <div><span>当前状态</span><b><el-tag :type="statusTagType(payment.status)" size="small">{{ paymentStatus[payment.status] || payment.status }}</el-tag></b></div>
@@ -102,7 +102,8 @@ onMounted(() => { void load() })
           <section class="console-card">
             <div class="console-card__head"><div><h3>金额与通知</h3></div></div>
             <div class="console-detail-list">
-              <div><span>订单金额</span><b>{{ money(payment.amount) }}</b></div>
+              <div><span>下单金额</span><b>{{ money(payment.order_amount) }}</b></div>
+              <div><span>实付金额</span><b>{{ money(payment.amount) }}</b></div>
               <div><span>已成功退款</span><b>{{ money(payment.refunded_amount) }}</b></div>
               <div><span>处理中退款</span><b>{{ money(payment.refund_pending_amount) }}</b></div>
               <div><span>可退余额</span><b style="color: var(--console-primary)">{{ money(remaining) }}</b></div>
@@ -117,6 +118,7 @@ onMounted(() => { void load() })
               <div><span>平台订单号</span><code class="console-mono">{{ payment.order_no }}</code></div>
               <div><span>应用</span><span>{{ payment.app_name }}（{{ payment.app_id }}）</span></div>
               <div><span>渠道</span><span>{{ channelName(payment.channel) }}</span></div>
+              <div><span>收款二维码</span><span>{{ payment.qrcode_name || '—' }}<template v-if="payment.qrcode_public_id"> · <code class="console-mono">{{ payment.qrcode_public_id }}</code></template></span></div>
             </div>
           </section>
         </div>

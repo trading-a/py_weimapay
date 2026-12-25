@@ -44,6 +44,7 @@ from app.services.auth import (
 from app.services.control import (
     ensure_first_app,
     republish_all,
+    republish_apps,
     republish_merchant,
     serialize_merchant,
 )
@@ -56,6 +57,7 @@ from app.services.payments import (
     serialize_payment,
     serialize_refund,
 )
+from app.services.providers import PROVIDERS
 from app.services.qrcodes import (
     create_qrcode,
     recognize_qrcode,
@@ -707,10 +709,15 @@ def edit_channel(
         channel.display_name = name
     if "enabled" in payload:
         channel.enabled = bool(payload.get("enabled"))
+    if "provider" in payload:
+        provider = str(payload.get("provider") or "").strip()
+        if provider not in PROVIDERS:
+            raise BusinessError("不支持的支付渠道适配器")
+        channel.provider = provider
     republish_all(db)
     _audit(
         db, auth, "channel.update", target_type="channel", target_id=channel.code,
-        detail=f"enabled={channel.enabled}", request=request,
+        detail=f"enabled={channel.enabled}, provider={channel.provider}", request=request,
     )
     db.commit()
     return success({"channel": _channel_view(channel)}, "渠道已更新")
@@ -807,6 +814,7 @@ def payments(
     date_to: str | None = None,
     merchant_id: int | None = None,
     app_public_id: str | None = None,
+    qrcode_public_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_business_db),
@@ -818,6 +826,8 @@ def payments(
         stmt = stmt.where(Payment.status == status)
     if channel:
         stmt = stmt.where(Payment.channel == channel)
+    if qrcode_public_id:
+        stmt = stmt.where(Payment.qrcode_public_id == qrcode_public_id.strip())
     if merchant_id:
         stmt = stmt.where(Payment.merchant_id == merchant_id)
     if app is not None:
@@ -1042,9 +1052,13 @@ def notification_detail(
             "public_id": payment.public_id,
             "order_no": payment.order_no,
             "merchant_order_no": payment.merchant_order_no,
+            "order_amount": payment.order_amount,
             "amount": payment.amount,
             "currency": payment.currency,
             "status": payment.status,
+            "qrcode_public_id": payment.qrcode_public_id,
+            "qrcode_name": payment.qrcode_name,
+            "qr_mode": payment.qr_mode,
             "notify_acknowledged": payment.notify_acknowledged,
             "notify_url": redact_notification_url(payment.notify_url),
         }
@@ -1219,10 +1233,14 @@ def app_push_detail(
             "public_id": payment.public_id,
             "order_no": payment.order_no,
             "merchant_order_no": payment.merchant_order_no,
+            "order_amount": payment.order_amount,
             "amount": payment.amount,
             "currency": payment.currency,
             "status": payment.status,
             "channel_type": payment.channel_type,
+            "qrcode_public_id": payment.qrcode_public_id,
+            "qrcode_name": payment.qrcode_name,
+            "qr_mode": payment.qr_mode,
             "notify_url": redact_notification_url(payment.notify_url),
             "notify_acknowledged": payment.notify_acknowledged,
             "paid_at": iso_utc(payment.paid_at),
@@ -1351,6 +1369,7 @@ def new_qrcode(
         created_by_user_id=auth.user.id,
         app_id=app.id,
     )
+    republish_apps(db, [qr.app_id])
     _audit(
         db, auth, "qrcode.create", merchant_id=qr.merchant_id,
         app_id=qr.app_id,
@@ -1391,6 +1410,7 @@ def edit_qrcode(
         raise BusinessError("固定金额必须使用大于零的整数分")
     update_qrcode(db, qr, payload, fixed_amount=fixed_amount)
     current_app = db.get(MerchantApp, qr.app_id)
+    republish_apps(db, [old_app_id, qr.app_id])
     _audit(
         db, auth, "qrcode.update", merchant_id=qr.merchant_id,
         app_id=qr.app_id,
@@ -1419,6 +1439,7 @@ def recognize(
     if qr is None:
         raise NotFoundError("二维码不存在")
     recognition = recognize_qrcode(db, qr)
+    republish_apps(db, [qr.app_id])
     _audit(
         db, auth, "qrcode.recognize", merchant_id=qr.merchant_id,
         app_id=qr.app_id,
@@ -1441,6 +1462,7 @@ def replace_image(
     if qr is None:
         raise NotFoundError("二维码不存在")
     recognition = replace_qrcode_image(db, qr, _read_upload(file), file.content_type or "")
+    republish_apps(db, [qr.app_id])
     _audit(
         db, auth, "qrcode.replace_image", merchant_id=qr.merchant_id,
         app_id=qr.app_id,
@@ -1475,6 +1497,8 @@ def delete_qrcode(
         raise NotFoundError("二维码不存在")
     merchant_id, public_id, name, app_id = qr.merchant_id, qr.public_id, qr.name, qr.app_id
     db.delete(qr)
+    db.flush()
+    republish_apps(db, [app_id])
     _audit(
         db, auth, "qrcode.delete", merchant_id=merchant_id,
         app_id=app_id,

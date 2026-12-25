@@ -6,7 +6,7 @@
 
 移动端收款监控 App 在确认收到顾客付款后，调用平台的 `/appPush`，把“已收到某商户、某渠道、某金额的付款”通知平台。平台完成校验后：
 
-1. 查找该应用下相同渠道、相同金额、仍在进行中的支付单；
+1. 查找该应用下相同渠道、相同实付金额、仍在进行中且当前尝试 provider 为 `personal_qr` 的支付单；
 2. 将支付单确认成功并保存支付事实/费用；
 3. 如果支付单配置了商户通知地址，创建商户异步通知任务，由 worker 通知商户服务端；
 4. 记录本次 `appPush` 的完整请求包、处理结果和关联的商户通知任务。
@@ -29,7 +29,7 @@ POST /appPush
 | `id` | 是 | 应用接入号（`mid`，即商户监控端配置的 `mid`） |
 | `t` | 是 | Unix 时间戳，支持 10 位秒和 Android 监控端发出的 13 位毫秒。平台把时间换算为秒后校验与服务器相差不超过 300 秒（`WM_APP_PUSH_TIMESTAMP_TOLERANCE_SECONDS`） |
 | `type` | 是 | 渠道类型：`1` 微信支付、`2` 支付宝、`4` QQ 钱包（是否可用取决于商户应用已启用渠道） |
-| `price` | 是 | 付款金额，元，十进制字符串，例如 `9.00`。平台按分精确匹配支付单金额 |
+| `price` | 是 | 付款金额，元，十进制字符串，例如 `9.00`。平台按分精确匹配支付单的 `amount`（实际应付/实收金额，即接口返回的 `reallyPrice`），不是下单原价 `order_amount` |
 | `sign` | 是 | 小写十六进制 MD5：`md5(type + price + t + key)`，中间无分隔符，`type`/`price`/`t` 使用请求中提交的原始字符串 |
 
 `key` 是该应用的通信密钥。它只在平台服务端使用，**不得出现在请求参数中**。
@@ -68,7 +68,7 @@ id=10001&t=1766500000&type=2&price=18.80&sign=...
 6. 找不到可匹配支付单：`无可支付订单`
 7. 支付单状态已变化/冲突：`PAYMENT_STATE_CONFLICT` 等 AppError 消息
 
-匹配条件：同一应用、同一 `channel_type`、`price` 折算后等于支付单 `amount`（分），且支付单处于 `pending` / `requires_action` / `processing` / `closing`。有多个匹配时取最早创建的支付单；无匹配不会创建新订单。
+匹配条件：同一应用、同一 `channel_type`、`price` 折算后等于支付单 `amount`（分），支付单处于 `pending` / `requires_action` / `processing` / `closing`，且 `active_attempt_id` 对应的尝试 `provider=personal_qr`。个人收款码下单时已按应用、渠道类型、实付金额占用唯一 `active_amount_key`，因此同一金额不会同时存在两笔进行中的个人码订单；测试渠道和未来官方渠道的支付单不会被 AppPush 确认。无匹配不会创建新订单。
 
 确认成功后，平台会：
 

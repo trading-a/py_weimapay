@@ -16,7 +16,7 @@ from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.timeutil import now_utc
 from app.gateway.interface import _read_params
-from app.models import AppPublication, AppPushLog, NotificationJob, Payment
+from app.models import AppPublication, AppPushLog, NotificationJob, Payment, PaymentAttempt
 from app.services.payments import (
     ACTIVE_PAYMENT_STATUSES,
     confirm_payment,
@@ -124,11 +124,16 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
                         else:
                             payment = db.scalar(
                                 select(Payment)
+                                .join(
+                                    PaymentAttempt,
+                                    PaymentAttempt.public_id == Payment.active_attempt_id,
+                                )
                                 .where(
                                     Payment.app_id == publication.app_id,
                                     Payment.amount == amount,
                                     Payment.channel_type == channel_type,
                                     Payment.status.in_(list(ACTIVE_PAYMENT_STATUSES)),
+                                    PaymentAttempt.provider == "personal_qr",
                                 )
                                 .order_by(Payment.id.asc())
                                 .limit(1)
@@ -139,7 +144,12 @@ async def app_push(request: Request, db: Session = Depends(get_db)):
                                 payment_id = payment.id
                                 try:
                                     payment = confirm_payment(
-                                        db, payment, amount=amount, currency="CNY"
+                                        db,
+                                        payment,
+                                        provider_transaction_id="apppush:" + (payment.active_attempt_id or ""),
+                                        amount=amount,
+                                        currency="CNY",
+                                        attempt_public_id=payment.active_attempt_id,
                                     )
                                     db.flush()
                                     notification_job_id = db.scalar(

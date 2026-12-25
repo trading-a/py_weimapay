@@ -2,11 +2,13 @@ r"""在独立数据库和独立端口上模拟一笔完整的商户支付。
 
 验证链路：
     管理端登录并登记回调地址 -> 配置已发布
+    -> 准备个人收款码渠道与二维码资产
     -> 关闭管理进程
-    -> 商户调用 /createOrder -> 打开托管收银台 -> 测试渠道付款
+    -> 商户调用 /createOrder -> 打开托管收银台即显示商户码
+    -> 按 reallyPrice 调 /appPush 确认到账 -> 收银台状态接口返回签名返回地址
     -> 未启动 worker 时付款已入账但通知未确认（state=2）
     -> 启动 worker -> 商户服务器验签并返回 success -> state=1
-    -> 重启管理端 -> 查询到该支付 -> 管理端通过网关私有接口退款
+    -> 重启管理端 -> 查询到该支付与二维码归属 -> 个人码退款明确失败
 
 仅允许使用名字以 `_e2e` 结尾的数据库或 backend/data/e2e*.db，防止误清开发/生产数据。
 
@@ -185,8 +187,17 @@ def run(database_url: str) -> dict:
         sys.path.insert(0, str(BACKEND))
 
     # 导入必须在环境变量准备好以后发生。
-    from app.core.db import engine
-    from app.models import ControlBase, GatewayBase, create_all_models
+    from app.core.crypto import new_token
+    from app.core.db import SessionLocal, engine
+    from app.models import (
+        ChannelAccount,
+        ControlBase,
+        GatewayBase,
+        MerchantApp,
+        QrCode,
+        create_all_models,
+    )
+    from app.services.control import publish_app
     from app.seed import (
         DEV_KEY,
         DEV_MID,
@@ -199,6 +210,37 @@ def run(database_url: str) -> dict:
     GatewayBase.metadata.drop_all(engine)
     create_all_models(engine)
     seed_dev()
+
+    # E2E 使用真实个人收款码路径：把默认测试渠道切到 personal_qr，并准备一个可展示的码。
+    e2e_qr_content = "wxp://weimapay-e2e-demo-qr"
+    with SessionLocal() as db:
+        for channel in db.query(ChannelAccount).filter(
+            ChannelAccount.code.in_(["wechat_qr", "alipay_qr"])
+        ):
+            channel.provider = "personal_qr"
+        for app in db.query(MerchantApp):
+            db.add(
+                QrCode(
+                    public_id=new_token("qr_", 12),
+                    merchant_id=app.merchant_id,
+                    app_id=app.id,
+                    name="E2E收款码",
+                    channel="wechat_qr",
+                    amount_mode="any",
+                    fixed_amount=None,
+                    content=e2e_qr_content,
+                    decoded_text=e2e_qr_content,
+                    ocr_text="",
+                    image_data=b"\x89PNG\r\n\x1a\n",
+                    image_mime="image/png",
+                    image_size=8,
+                    image_sha256=hashlib.sha256(e2e_qr_content.encode()).hexdigest(),
+                    status="active",
+                )
+            )
+            db.flush()
+            publish_app(db, app)
+        db.commit()
 
     state = CallbackState(DEV_KEY, DEV_MID)
     callback_server = CallbackServer(("127.0.0.1", callback_port), CallbackHandler)
@@ -311,6 +353,7 @@ def run(database_url: str) -> dict:
             order_id = order["orderId"]
             pay_url = order["payUrl"]
             assert order["state"] == 0 and order["price"] == "10.00"
+            assert order["reallyPrice"] == "10.00" and order["isAuto"] == 1
             record(
                 "接口创建支付",
                 f"orderId={order_id}, payUrl 指向托管收银台，state=0",
@@ -318,33 +361,47 @@ def run(database_url: str) -> dict:
                 order_no=order["payId"],
             )
 
-            # 4. 顾客打开托管收银台（没有管理进程参与），选择微信测试渠道。
+            # 4. 顾客打开托管收银台（没有管理进程参与），首屏直接显示商户收款码。
             checkout_path = urlsplit(pay_url).path
             page = customer.get(checkout_path)
             assert page.status_code == 200
-            assert "等待选择支付方式" in page.text
+            assert "等待选择支付方式" not in page.text
+            assert "扫码后需支付" in page.text and "扫码后输入金额支付" in page.text
+            assert 'src="data:image/png;base64,' in page.text
+            assert "/static/checkout.js" in page.text
             assert management_url not in page.text and f":{management_port}" not in page.text
-            started = customer.post(checkout_path + "/start", data={"channel": "wechat_qr"})
-            assert started.status_code == 303
-            page2 = customer.get(checkout_path)
-            assert "模拟支付成功" in page2.text
-            record("收银台选择渠道", "收银台由网关自己渲染，不引用管理服务")
+            record("收银台首屏出码", "收银台由网关自己渲染商户二维码，不引用管理服务")
 
-            # 5. 测试渠道付款。worker 尚未运行，所以入账成功但通知尚未送达。
-            simulated = customer.post(checkout_path + "/simulate-success")
-            assert simulated.status_code == 303
-            assert simulated.headers["location"].startswith(callback_url + "/return")
+            # 5. 监控端按 reallyPrice 上报到账。worker 尚未运行，入账成功但通知尚未送达。
+            push_ts = str(int(time.time()))
+            push_sign = hashlib.md5(
+                (typ + order["reallyPrice"] + push_ts + DEV_KEY).encode("utf-8")
+            ).hexdigest()
+            pushed = customer.post(
+                "/appPush",
+                data={
+                    "id": DEV_MID,
+                    "t": push_ts,
+                    "type": typ,
+                    "price": order["reallyPrice"],
+                    "sign": push_sign,
+                },
+            )
+            assert pushed.status_code == 200 and pushed.json()["code"] == 1, pushed.text
             assert not state.notify_event.is_set()
             pending = customer.get("/pay/getOrder", params={"orderId": order_id}).json()
             assert pending["data"]["state"] == 2
+            status = customer.get(checkout_path + "/status").json()
+            assert status["status"] == "succeeded" and status["redirect_url"]
+            assert status["redirect_url"].startswith(callback_url + "/return")
             check = customer.get("/pay/checkOrder", params={"orderId": order_id}).json()
             assert check["code"] == 1 and callback_url + "/return" in check["data"]
-            return_page = customer.get(check["data"])
+            return_page = customer.get(status["redirect_url"])
             assert return_page.status_code == 200 and "商户返回页" in return_page.text
             assert state.return_event.is_set()
             record(
-                "测试渠道付款成功",
-                "已确认收款；未启动通知 worker，查询 state=2（已付款、通知未确认）；checkOrder 返回签名地址",
+                "AppPush 确认个人码收款",
+                "按实付金额上报后确认收款；未启动 worker 时 state=2；收银台状态接口返回签名地址",
             )
 
         # 6. 启动独立 worker，商户服务器验签并返回 success，确认状态变为 1。
@@ -400,6 +457,9 @@ def run(database_url: str) -> dict:
             payment_id = item["id"]
             detail = mgmt.get(f"/api/console/payments/{payment_id}").json()["payment"]
             assert detail["amount"] == 1000 and detail["fee_amount"] == 4
+            assert detail["order_amount"] == 1000
+            assert detail["qrcode_public_id"] and detail["qrcode_name"] == "E2E收款码"
+            assert detail["qr_mode"] == "any"
             assert detail["notifications"][0]["status"] == "delivered"
             record(
                 "管理端查询",
@@ -412,13 +472,14 @@ def run(database_url: str) -> dict:
             )
             assert refund_response.status_code == 200, refund_response.text
             refund = refund_response.json()["refund"]
-            assert refund["status"] == "succeeded" and refund["amount"] == 300
+            assert refund["status"] == "failed" and refund["amount"] == 300
+            assert "不支持在线退款" in refund["failure_reason"]
             detail_after = mgmt.get(f"/api/console/payments/{payment_id}").json()["payment"]
-            assert detail_after["refunded_amount"] == 300
+            assert detail_after["refunded_amount"] == 0
             assert len(detail_after["refunds"]) == 1
             record(
-                "管理端退款",
-                "管理端经内网服务接口调用网关退款 ¥3.00，返回成功，支付仍为已收款，累计已退 ¥3.00",
+                "个人码退款明确失败",
+                "管理端发起退款后返回 failed，未伪造线上退款成功，已退金额仍为 0",
             )
 
             with httpx.Client(base_url=gateway_url, timeout=15, trust_env=False) as gateway_client:
@@ -514,8 +575,8 @@ def run(database_url: str) -> dict:
                 assert app_push_detail["notification"]["status"] == "delivered"
                 assert app_push_detail["notification_attempts"][0]["success"] is True
                 app_push_summary = mgmt.get("/api/console/app-push/summary").json()
-                assert app_push_summary["total"] == 1
-                assert app_push_summary["accepted"] == 1
+                assert app_push_summary["total"] == 2
+                assert app_push_summary["accepted"] == 2
 
                 deadline = time.time() + 15
                 final_order_state = None
@@ -546,7 +607,7 @@ def run(database_url: str) -> dict:
                     "order_id": order_id,
                     "merchant_order_no": pay_id,
                     "amount": 1000,
-                    "refunded_amount": 300,
+                    "refunded_amount": 0,
                     "fee_amount": 4,
                     "state_before_worker": 2,
                     "state_after_callback": 1,

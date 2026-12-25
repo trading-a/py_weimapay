@@ -363,7 +363,7 @@ onMounted(() => { void load() })
           <label>允许使用的渠道</label>
           <el-checkbox-group v-model="form.allowed_channels" class="apps-channel-checks">
             <el-checkbox v-for="c in globalChannels" :key="c.code" :value="c.code">
-              {{ c.display_name }}<span v-if="c.test_provider" class="console-muted">（测试）</span>
+               {{ c.display_name }}<span v-if="c.test_provider" class="console-muted">（测试）</span><span v-else-if="c.provider === 'personal_qr'" class="console-muted">（个人收款码）</span>
             </el-checkbox>
           </el-checkbox-group>
           <span v-if="!globalChannels.length" class="console-muted">当前没有已启用的渠道，请先联系平台开通。</span>

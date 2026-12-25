@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.db import engine
 from app.core.errors import AppError
 from app.gateway.app_push import router as app_push_router
+from app.gateway.checkout import assets_router as checkout_assets_router
 from app.gateway.checkout import router as checkout_router
 from app.gateway.interface import router as interface_router
 from app.gateway.internal import router as internal_router
@@ -33,6 +34,7 @@ def create_app() -> FastAPI:
     app.include_router(interface_router)
     app.include_router(app_push_router)
     app.include_router(checkout_router)
+    app.include_router(checkout_assets_router)
     app.include_router(internal_router)
 
     @app.middleware("http")

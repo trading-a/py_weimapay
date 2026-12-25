@@ -138,6 +138,8 @@
             <el-descriptions :column="3" border size="small">
               <el-descriptions-item label="支付状态">{{ detail.payment.status }}</el-descriptions-item>
               <el-descriptions-item label="金额">¥{{ (detail.payment.amount / 100).toFixed(2) }} {{ detail.payment.currency }}</el-descriptions-item>
+              <el-descriptions-item label="下单金额">¥{{ ((detail.payment.order_amount || 0) / 100).toFixed(2) }}</el-descriptions-item>
+              <el-descriptions-item label="收款二维码">{{ detail.payment.qrcode_name || '—' }}<div v-if="detail.payment.qrcode_public_id" class="muted small">{{ detail.payment.qrcode_public_id }}</div></el-descriptions-item>
               <el-descriptions-item label="支付方式">{{ channelTypeLabel(detail.payment.channel_type) }}</el-descriptions-item>
               <el-descriptions-item label="支付时间">{{ dateTime(detail.payment.paid_at) }}</el-descriptions-item>
               <el-descriptions-item label="商户通知确认">{{ detail.payment.notify_acknowledged ? '已确认' : '尚未确认' }}</el-descriptions-item>

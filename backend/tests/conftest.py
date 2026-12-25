@@ -34,9 +34,18 @@ from app.core.db import SessionLocal, engine
 from app.core.timeutil import now_utc
 from app.gateway.main import app as gateway_app
 from app.management.main import app as management_app
-from app.models import ChannelAccount, ControlBase, GatewayBase, Merchant, MerchantApp, User
+from app.models import (
+    AppPublication,
+    ChannelAccount,
+    ControlBase,
+    GatewayBase,
+    Merchant,
+    MerchantApp,
+    QrCode,
+    User,
+)
 from app.services.auth import hash_password
-from app.services.control import create_app, create_merchant
+from app.services.control import create_app, create_merchant, publish_app
 
 TEST_MID = "10001"
 TEST_KEY = "test-interface-secret-2026"
@@ -171,3 +180,63 @@ def login(client: TestClient, email: str, password: str):
     response = client.post("/api/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def enable_personal_qr(
+    data: dict,
+    *,
+    content: str = "wxp://weimapay-test-qr",
+    amount_mode: str = "any",
+    fixed_amount: int | None = None,
+    name: str = "测试收款码",
+    channel: str = "wechat_qr",
+    app_id: int | None = None,
+) -> QrCode:
+    """Switch the app channels to personal_qr and publish one active QR asset."""
+    from app.core.crypto import new_token
+
+    db = SessionLocal()
+    try:
+        channels = list(db.scalars(select(ChannelAccount)))
+        for item in channels:
+            if item.code in {"wechat_qr", "alipay_qr"}:
+                item.provider = "personal_qr"
+        qr = QrCode(
+            public_id=new_token("qr_", 12),
+            merchant_id=data["merchant_id"],
+            app_id=app_id or data["app_id"],
+            name=name,
+            channel=channel,
+            amount_mode=amount_mode,
+            fixed_amount=fixed_amount,
+            content=content,
+            decoded_text=content,
+            ocr_text="",
+            image_data=b"\x89PNG\r\n\x1a\n",
+            image_mime="image/png",
+            image_size=8,
+            image_sha256=hashlib.sha256(content.encode()).hexdigest(),
+            status="active",
+        )
+        db.add(qr)
+        db.flush()
+        app = db.get(MerchantApp, data["app_id"])
+        assert app is not None
+        publish_app(db, app)
+        db.commit()
+        db.refresh(qr)
+        return qr
+    finally:
+        db.close()
+
+
+def publication_snapshot(app_id: int) -> dict:
+    import json
+
+    db = SessionLocal()
+    try:
+        row = db.get(AppPublication, app_id)
+        assert row is not None
+        return json.loads(row.snapshot)
+    finally:
+        db.close()

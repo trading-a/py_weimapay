@@ -246,7 +246,7 @@ onBeforeUnmount(clearPreview)
   <div class="console-page">
     <ConsolePageHeader
       title="二维码管理"
-      :description="`当前范围：${scope.scopeLabel}。每张二维码只属于一个应用，集中维护图片、金额和识别内容。`"
+      :description="`当前范围：${scope.scopeLabel}。每张二维码只属于一个应用；启用且填写了支付内容的码会用于新订单的托管收银台。`"
     >
       <template #actions>
         <el-button
@@ -264,7 +264,7 @@ onBeforeUnmount(clearPreview)
       type="info"
       :closable="false"
       show-icon
-      title="二维码和识别结果只用于展示、管理和核对，不会改变订单的支付状态；是否到账以支付渠道确认的结果为准。"
+      title="不限金额码优先用于收银台，固定金额码仅在订单金额完全相等时使用；修改只影响新订单，每笔支付单会永久记录下单时的二维码 ID 和名称。到账仍以支付渠道/监控端确认为准。"
     />
 
     <div v-if="loadFailed && !summaryLoaded" class="console-card">

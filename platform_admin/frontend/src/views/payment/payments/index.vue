@@ -51,12 +51,13 @@
           </template>
         </el-table-column>
         <el-table-column label="渠道" width="95">
-          <template #default="{ row }">{{ channelLabel(row.channel) }}</template>
+          <template #default="{ row }">{{ channelLabel(row.channel) }}<div v-if="row.qrcode_name" class="sub">{{ row.qrcode_name }}</div></template>
         </el-table-column>
         <el-table-column label="金额 / 平台费用" width="150" align="right">
           <template #default="{ row }">
             <b>{{ money(row.amount) }}</b>
             <div class="sub">
+              <template v-if="row.order_amount && row.order_amount !== row.amount">下单 {{ money(row.order_amount) }} · </template>
               费用 {{ row.fee_amount == null ? '—' : money(row.fee_amount) }}
               <template v-if="row.fee_bps != null"> · {{ feeRate(row.fee_bps) }}</template>
             </div>
@@ -106,7 +107,12 @@
           <el-descriptions-item label="支付单号">{{ detail.data.payment_id }}</el-descriptions-item>
           <el-descriptions-item label="商户订单号">{{ detail.data.merchant_order_no }}</el-descriptions-item>
           <el-descriptions-item label="渠道">{{ channelLabel(detail.data.channel) }}</el-descriptions-item>
-          <el-descriptions-item label="金额">{{ money(detail.data.amount) }}</el-descriptions-item>
+          <el-descriptions-item label="实付金额">{{ money(detail.data.amount) }}</el-descriptions-item>
+          <el-descriptions-item label="下单金额">{{ money(detail.data.order_amount) }}</el-descriptions-item>
+          <el-descriptions-item label="收款二维码">
+            {{ detail.data.qrcode_name || '—' }}
+            <div v-if="detail.data.qrcode_public_id" class="sub">{{ detail.data.qrcode_public_id }}</div>
+          </el-descriptions-item>
           <el-descriptions-item label="平台费用">
             {{ detail.data.fee_amount == null ? '—' : money(detail.data.fee_amount) }}
             <span v-if="detail.data.fee_bps != null" class="muted">（费率 {{ feeRate(detail.data.fee_bps) }}）</span>

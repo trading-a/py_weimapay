@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from app.core.db import SessionLocal
 from app.management.main import app as management_app
 from app.models import AppPushLog, Merchant, NotificationJob, Payment
-from conftest import create_order, login
+from conftest import create_order, enable_personal_qr, login
 
 
 def _push_params(data, *, price="1.00", typ="1", timestamp=None, sign=None):
@@ -30,6 +30,7 @@ def _push_params(data, *, price="1.00", typ="1", timestamp=None, sign=None):
 
 
 def test_app_push_confirms_pending_order_and_records_packet(gateway, data):
+    enable_personal_qr(data)
     created = create_order(
         gateway, data, "APP-PUSH-OK-1", price="1.00", notify_url="http://merchant.test/app-notify"
     )
@@ -88,6 +89,7 @@ def test_app_push_confirms_pending_order_and_records_packet(gateway, data):
 
 
 def test_app_push_rejections_are_all_recorded(gateway, data):
+    enable_personal_qr(data)
     created = create_order(gateway, data, "APP-PUSH-BAD-1", price="1.00")
     assert created.json()["code"] == 1, created.text
     now = int(time.time())
@@ -134,7 +136,7 @@ def test_app_push_rejections_are_all_recorded(gateway, data):
         assert bad_headers["content-type"].startswith("application/x-www-form-urlencoded")
         assert bad_headers.get("host")
         payment = db.scalar(select(Payment).where(Payment.merchant_order_no == "APP-PUSH-BAD-1"))
-        assert payment is not None and payment.status == "pending"
+        assert payment is not None and payment.status == "requires_action"
     finally:
         db.close()
 
@@ -142,6 +144,7 @@ def test_app_push_rejections_are_all_recorded(gateway, data):
 def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway, data):
     owner = login(management, data["merchant_email"], data["merchant_password"])
     assert owner["active_scope"]["type"] == "merchant"
+    enable_personal_qr(data)
 
     created = create_order(
         gateway,
@@ -257,6 +260,7 @@ def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway
 
 
 def test_original_apk_millisecond_get_push_confirms_payment(gateway, data):
+    enable_personal_qr(data)
     created = create_order(gateway, data, "ORIGINAL-APK-1", price="1.00")
     assert created.json()["code"] == 1, created.text
     timestamp = str(int(time.time() * 1000))
@@ -284,6 +288,7 @@ def test_original_apk_millisecond_get_push_confirms_payment(gateway, data):
 
 
 def test_millisecond_timestamp_outside_window_is_rejected(gateway, data):
+    enable_personal_qr(data)
     created = create_order(gateway, data, "ORIGINAL-APK-STALE", price="1.00")
     assert created.json()["code"] == 1, created.text
     stale = str(int((time.time() - 3600) * 1000))
@@ -306,7 +311,7 @@ def test_millisecond_timestamp_outside_window_is_rejected(gateway, data):
         payment = db.scalar(
             select(Payment).where(Payment.merchant_order_no == "ORIGINAL-APK-STALE")
         )
-        assert payment is not None and payment.status == "pending"
+        assert payment is not None and payment.status == "requires_action"
         log = db.scalar(select(AppPushLog).order_by(AppPushLog.id.desc()))
         assert log.timestamp_text == stale
         assert log.outcome == "timestamp_invalid"

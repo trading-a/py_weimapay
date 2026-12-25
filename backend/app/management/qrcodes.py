@@ -11,6 +11,7 @@ from app.management.deps import csrf_auth, get_auth, require_platform
 from app.models import Merchant, MerchantApp, QrCode
 from app.services.app_scope import resolve_app_scope
 from app.services.auth import AuthContext, add_audit
+from app.services.control import republish_apps
 from app.services.payments import money_from_decimal
 from app.services.qrcodes import (
     create_qrcode,
@@ -201,6 +202,7 @@ def new_qrcode(
         created_by_user_id=ctx.user.id,
         app_id=app.id,
     )
+    republish_apps(db, [qr.app_id])
     add_audit(
         db,
         action="qrcode.create",
@@ -244,6 +246,7 @@ def edit_qrcode(
         if isinstance(fixed_amount, bool) or not isinstance(fixed_amount, int) or fixed_amount <= 0:
             raise bad_request("固定金额必须使用大于零的整数分")
     update_qrcode(db, qr, payload, fixed_amount=fixed_amount)
+    republish_apps(db, [old_app_id, qr.app_id])
     owner_changed = old_app_id != qr.app_id
     add_audit(
         db,
@@ -282,6 +285,7 @@ def change_qrcode_image(
     qr = _qr_for_scope(db, ctx, qr_id)
     data = _read_upload(file)
     recognition = replace_qrcode_image(db, qr, data, file.content_type or "")
+    republish_apps(db, [qr.app_id])
     add_audit(
         db,
         action="qrcode.replace_image",
@@ -309,6 +313,7 @@ def rerun_recognition(
     _require_manage(ctx)
     qr = _qr_for_scope(db, ctx, qr_id)
     recognition = recognize_qrcode(db, qr)
+    republish_apps(db, [qr.app_id])
     add_audit(
         db,
         action="qrcode.recognize",
@@ -358,6 +363,8 @@ def delete_qrcode(
     public_id = qr.public_id
     name = qr.name
     db.delete(qr)
+    db.flush()
+    republish_apps(db, [app_id])
     add_audit(
         db,
         action="qrcode.delete",

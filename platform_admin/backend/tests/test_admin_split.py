@@ -25,6 +25,7 @@ from app.models import (
     AppPushLog,
     AuditLog,
     BrowserSession,
+    ChannelAccount,
     Merchant,
     MerchantApp,
     MerchantMember,
@@ -144,6 +145,38 @@ def test_independent_admin_login_and_business_apis(admin_client, env):
     )
     assert suspended.status_code == 200, suspended.text
     assert suspended.json()["data"]["status"] == "suspended"
+
+
+def test_admin_channel_provider_switch_is_validated(admin_client, env):
+    headers = _admin_login(admin_client)
+    channels = admin_client.get(
+        "/api/v1/payment-admin/channels", headers=headers
+    ).json()["data"]
+    wechat = next(item for item in channels if item["code"] == "wechat_qr")
+    try:
+        invalid = admin_client.patch(
+            f"/api/v1/payment-admin/channels/{wechat['id']}",
+            headers=headers,
+            json={"provider": "not-a-provider"},
+        )
+        assert invalid.status_code != 200
+
+        switched = admin_client.patch(
+            f"/api/v1/payment-admin/channels/{wechat['id']}",
+            headers=headers,
+            json={"provider": "personal_qr"},
+        )
+        assert switched.status_code == 200, switched.text
+        assert switched.json()["data"]["channel"]["provider"] == "personal_qr"
+        with SessionLocal() as db:
+            assert db.get(ChannelAccount, wechat["id"]).provider == "personal_qr"
+    finally:
+        restored = admin_client.patch(
+            f"/api/v1/payment-admin/channels/{wechat['id']}",
+            headers=headers,
+            json={"provider": "test"},
+        )
+        assert restored.status_code == 200, restored.text
 
 
 def test_portal_platform_entry_requires_marker_and_handoffs_to_separate_admin(admin_client, merchant_client, env):

@@ -136,6 +136,7 @@ def assign_unowned_qrcodes(
             raise ValueError("仍有未归属二维码，请使用 --map 指定归属")
 
         assigned = 0
+        affected_apps: list[int] = []
         for qr_public_id, app_public_id in parsed.items():
             qr = db.scalar(select(QrCode).where(QrCode.public_id == qr_public_id))
             app = db.scalar(
@@ -152,6 +153,7 @@ def assign_unowned_qrcodes(
                     continue
                 raise ValueError(f"二维码 {qr_public_id} 已归属其他应用，不能覆盖")
             qr.app_id = app.id
+            affected_apps.append(app.id)
             add_audit(
                 db,
                 action="qrcode.assign_app",
@@ -164,6 +166,10 @@ def assign_unowned_qrcodes(
                 detail=f"历史二维码归属：{app.name}",
             )
             assigned += 1
+        if affected_apps:
+            from app.services.control import republish_apps
+
+            republish_apps(db, affected_apps)
         db.commit()
         remaining = int(
             db.scalar(
