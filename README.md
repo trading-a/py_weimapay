@@ -307,7 +307,7 @@ npm run build
 
 ## 配置项
 
-完整示例见 `backend/.env.example`。生产环境启动校验会拒绝默认的会话密钥、服务令牌和缺失的主密钥。
+完整示例见 `backend/.env.example`；平台后台还需要在 `platform_admin/backend/.env` 配置自己的 `WM_*` 和 `ADMIN_*` 项（示例见 `platform_admin/backend/.env.example`）。生产环境启动校验会拒绝默认的会话密钥、服务令牌和缺失的主密钥。
 
 | 变量 | 用途 |
 |---|---|
@@ -323,16 +323,19 @@ npm run build
 | `WM_PLATFORM_HANDOFF_SECRET` | 商户门户到独立平台后台的 60 秒短时登录凭据 HMAC 密钥；生产必须为随机值，两边一致 |
 | `WM_GATEWAY_PUBLIC_URL` | 拼出收银台地址，也决定监控端配置二维码里的网关主机；必须是手机和客户能访问的站点根地址，不能是 `127.0.0.1` |
 | `WM_GATEWAY_BIND_HOST` | 服务脚本的网关监听地址，默认 `127.0.0.1`；局域网开发可设为 `0.0.0.0`，生产放在反向代理后时仍建议仅本机监听 |
+| `WM_MANAGEMENT_BIND_HOST` | 商户后台监听地址（在 `backend/.env` 配置），默认 `127.0.0.1`；直接通过 `http://IP:8000` 暴露时设为 `0.0.0.0` |
+| `WM_PLATFORM_ADMIN_BIND_HOST` | 平台后台监听地址（在 `platform_admin/backend/.env` 配置），默认 `127.0.0.1`；直接通过 `http://IP:8100` 暴露时设为 `0.0.0.0` |
 | `WM_GATEWAY_INTERNAL_URL` | 管理进程访问网关私有接口的地址 |
 | `WM_ALLOW_PRIVATE_CALLBACKS` | 仅开发/测试可开启；生产保持 false |
 | `WM_COOKIE_SECURE` | HTTPS 部署时设为 true |
+| `WM_ALLOW_INSECURE_HTTP` | 仅明确使用纯 HTTP（如 `http://IP:port`）时设为 true，并同时设置 `WM_COOKIE_SECURE=false`；生产默认要求 HTTPS |
 | `WM_PRODUCTION_PAYMENTS_ENABLED` | 正式渠道适配和认证完成后才允许开启 |
 
 ## 生产部署建议
 
 - 网关、商户后端和平台后台使用独立进程/域名；平台后台的 `pa_*` 员工账号库与业务库分离，生产应使用独立数据库或受控账号。业务库权限按服务最小化：网关只写支付事实、只读发布快照；商户后端只操作当前商户；平台后台按平台职责操作全平台数据。SQLite 只适合本机开发，跨主机请使用 MySQL/PostgreSQL。
 - 生产必须修改 `ADMIN_JWT_SECRET`、`ADMIN_APP_SECRET`、平台管理员初始密码和 `WM_PLATFORM_HANDOFF_SECRET`，平台后台与商户后台使用同一个 handoff secret；不要在公网使用默认开发口令。
-- 私有网关接口 `/internal/v1/*` 不暴露到公网；只允许管理服务的出口访问。管理侧需能访问配置的 `WM_GATEWAY_INTERNAL_URL`。
+- 私有网关接口 `/internal/v1/*` 不暴露到公网；只允许管理服务的出口访问。生产模式下网关只接受来自回环地址的 `/internal/v1/*` 请求，因此单机部署时 `WM_GATEWAY_INTERNAL_URL` 必须指向 `127.0.0.1`/`::1`；跨主机部署需在网关前增加仅允许管理服务访问的内部通道。
 - 网关的 API 和 worker 分别扩容，迁移先于新代码；两类服务的迁移可分别执行。
 - 反向代理终止 TLS 时只信任指定代理，并把真实客户端地址传给 Uvicorn。查询来源 IP 白名单和审计依赖正确配置。
 - 监控端的 `/appPush` 和 `/appHeart` 固定使用 HTTP 访问网关；网关公开地址必须能从挂机手机通过 HTTP 到达或正确跳转到 HTTPS，同时配置好 `WM_GATEWAY_PUBLIC_URL` 以便控制台生成可用的监控端二维码。

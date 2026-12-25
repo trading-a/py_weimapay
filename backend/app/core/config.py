@@ -32,6 +32,7 @@ class Settings(BaseSettings):
 
     allow_private_callbacks: bool = True
     cookie_secure: bool = False
+    allow_insecure_http: bool = False
     timezone: str = "Asia/Shanghai"
     site_name: str = "微码支付"
     site_tagline: str = "稳定、清晰、可持续的支付接入服务"
@@ -78,8 +79,15 @@ class Settings(BaseSettings):
             raise RuntimeError("生产环境 WM_SERVICE_TOKEN 必须替换为随机服务凭据")
         if self.allow_private_callbacks:
             raise RuntimeError("生产环境 WM_ALLOW_PRIVATE_CALLBACKS 必须为 false")
-        if not self.cookie_secure:
-            raise RuntimeError("生产环境必须启用 WM_COOKIE_SECURE 并使用 HTTPS")
+        if self.allow_insecure_http and self.cookie_secure:
+            raise RuntimeError(
+                "WM_ALLOW_INSECURE_HTTP=true 时必须同时设置 WM_COOKIE_SECURE=false"
+            )
+        if not self.cookie_secure and not self.allow_insecure_http:
+            raise RuntimeError(
+                "生产环境必须启用 WM_COOKIE_SECURE 并使用 HTTPS；"
+                "如明确仅通过 HTTP 提供服务，请设置 WM_ALLOW_INSECURE_HTTP=true 且 WM_COOKIE_SECURE=false"
+            )
         if "dev-only" in self.platform_handoff_secret or len(self.platform_handoff_secret) < 24:
             raise RuntimeError("生产环境 WM_PLATFORM_HANDOFF_SECRET 必须替换为随机值")
         if not self.public_contact:

@@ -37,6 +37,12 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
+        if settings.production and request.url.path.startswith("/internal/"):
+            client_host = request.client.host if request.client else ""
+            if client_host not in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}:
+                # The public gateway port must never expose management-only endpoints,
+                # even though they also require the service token.
+                return JSONResponse(status_code=404, content={"detail": "Not Found"})
         request_id = request.headers.get("x-request-id") or "req_" + uuid.uuid4().hex[:20]
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id

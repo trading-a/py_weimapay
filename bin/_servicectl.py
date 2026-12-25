@@ -95,23 +95,37 @@ class ServiceSpec:
 
 
 def _gateway_bind_host(env: dict[str, str] | None = None) -> str:
-    value = (env or {}).get("WM_GATEWAY_BIND_HOST", "").strip()
+    return _configured_bind_host(
+        env,
+        "WM_GATEWAY_BIND_HOST",
+        env_file=REPO_ROOT / "backend" / ".env",
+    )
+
+
+def _configured_bind_host(
+    env: dict[str, str] | None,
+    variable: str,
+    default: str = "127.0.0.1",
+    env_file: Path | None = None,
+) -> str:
+    value = (env or {}).get(variable, "").strip()
     if value:
         return value
-    configured = os.environ.get("WM_GATEWAY_BIND_HOST", "").strip()
+    configured = os.environ.get(variable, "").strip()
     if configured:
         return configured
+    if env_file is None:
+        return default
     try:
         from dotenv import dotenv_values
 
-        env_file = REPO_ROOT / "backend" / ".env"
         if env_file.is_file():
-            value = (dotenv_values(env_file).get("WM_GATEWAY_BIND_HOST") or "").strip()
+            value = (dotenv_values(env_file).get(variable) or "").strip()
             if value:
                 return value
     except (ImportError, OSError):
         pass
-    return "127.0.0.1"
+    return default
 
 
 def build_service_specs(
@@ -148,7 +162,11 @@ def build_service_specs(
                 "uvicorn",
                 "app.management.main:app",
                 "--host",
-                "127.0.0.1",
+                _configured_bind_host(
+                    env,
+                    "WM_MANAGEMENT_BIND_HOST",
+                    env_file=backend / ".env",
+                ),
                 "--port",
                 "8000",
                 "--proxy-headers",
@@ -168,7 +186,11 @@ def build_service_specs(
                 "uvicorn",
                 "main:app",
                 "--host",
-                "127.0.0.1",
+                _configured_bind_host(
+                    env,
+                    "WM_PLATFORM_ADMIN_BIND_HOST",
+                    env_file=platform_backend / ".env",
+                ),
                 "--port",
                 "8100",
             ),

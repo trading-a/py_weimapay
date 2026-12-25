@@ -174,3 +174,32 @@ def test_gateway_listen_host_is_configurable(monkeypatch):
     monkeypatch.setenv("WM_GATEWAY_BIND_HOST", "0.0.0.0")
     argv = list(servicectl.build_service_specs()["gateway"].argv)
     assert argv[argv.index("--host") + 1] == "0.0.0.0"
+
+
+def test_management_and_platform_admin_listen_hosts_are_configurable(monkeypatch):
+    monkeypatch.setenv("WM_MANAGEMENT_BIND_HOST", "0.0.0.0")
+    monkeypatch.setenv("WM_PLATFORM_ADMIN_BIND_HOST", "0.0.0.0")
+    specs = servicectl.build_service_specs()
+    for name in ("management", "platform-admin"):
+        argv = list(specs[name].argv)
+        assert argv[argv.index("--host") + 1] == "0.0.0.0"
+
+
+def test_configured_bind_host_prefers_explicit_env_and_falls_back_to_file(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("WM_MANAGEMENT_BIND_HOST=0.0.0.0\n", encoding="utf-8")
+    monkeypatch.delenv("WM_MANAGEMENT_BIND_HOST", raising=False)
+    assert (
+        servicectl._configured_bind_host(
+            {}, "WM_MANAGEMENT_BIND_HOST", env_file=env_file
+        )
+        == "0.0.0.0"
+    )
+    assert (
+        servicectl._configured_bind_host(
+            {"WM_MANAGEMENT_BIND_HOST": "127.0.0.1"},
+            "WM_MANAGEMENT_BIND_HOST",
+            env_file=env_file,
+        )
+        == "127.0.0.1"
+    )

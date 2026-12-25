@@ -69,3 +69,13 @@ def test_production_requires_real_contact_email(data):
     for invalid in ("", "service@example.com", "not-an-email"):
         with pytest.raises(RuntimeError, match="WM_SITE_CONTACT"):
             _production_settings(site_contact=invalid).validate_runtime()
+
+
+def test_production_http_requires_explicit_opt_in(data):
+    with pytest.raises(RuntimeError, match="WM_ALLOW_INSECURE_HTTP"):
+        _production_settings(cookie_secure=False).validate_runtime()
+
+    with pytest.raises(RuntimeError, match="WM_COOKIE_SECURE=false"):
+        _production_settings(cookie_secure=True, allow_insecure_http=True).validate_runtime()
+
+    _production_settings(cookie_secure=False, allow_insecure_http=True).validate_runtime()
