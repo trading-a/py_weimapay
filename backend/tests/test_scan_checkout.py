@@ -93,12 +93,15 @@ def test_personal_qr_any_amount_checkout_status_and_attribution(gateway, data):
     assert "等待选择支付方式" not in page.text
     assert "扫码后需支付" in page.text and "10.02" in page.text
     assert "扫码后输入金额支付" in page.text
+    assert "请使用微信支付扫一扫" in page.text
+    assert "订单详情" in page.text
     assert _qr_text_from_html(page.text) == "wxp://weimapay-scan-test"
     assert "/static/checkout.js" in page.text
     script = gateway.get("/static/checkout.js")
     assert script.status_code == 200
     assert "pollStatus" in script.text
     assert "default-src 'self'" in page.headers["content-security-policy"]
+    assert "style-src 'self'" in page.headers["content-security-policy"]
 
     status = gateway.get(path + "/status")
     assert status.status_code == 200

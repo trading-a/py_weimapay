@@ -34,7 +34,13 @@ def test_create_order_query_checkout_and_result(gateway, data):
     path = urlsplit(item["payUrl"]).path
     page = gateway.get(path)
     assert page.status_code == 200
-    assert "等待选择支付方式" in page.text
+    assert "等待选择支付方式" not in page.text
+    assert "模拟支付成功" in page.text
+    assert "微信支付" in page.text
+    assert "测试渠道" in page.text
+    assert "订单详情" in page.text
+    assert "/static/checkout.css" in page.text
+    assert gateway.get("/static/checkout.css").status_code == 200
     # 模拟/真实付款后的 303 会跳到商户登记的返回地址；form-action 'self' 会在真实浏览器里
     # 阻断这次跨域表单跳转，因此收银台 CSP 不能包含只允许同源的表单限制。
     assert "form-action 'self'" not in page.headers.get("content-security-policy", "")
@@ -62,6 +68,10 @@ def test_create_order_query_checkout_and_result(gateway, data):
         + data["key"]
     )
     assert query["sign"] == hashlib.md5(raw.encode()).hexdigest()
+
+    paid_page = gateway.get(path)
+    assert paid_page.status_code == 200
+    assert "已收到付款" in paid_page.text
 
     after = gateway.get("/pay/getOrder", params={"orderId": item["orderId"]}).json()
     assert after["data"]["state"] == 1

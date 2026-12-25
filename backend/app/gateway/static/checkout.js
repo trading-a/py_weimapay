@@ -11,24 +11,24 @@
   var countdownTimer = null;
   var remaining = Number.isFinite(expiresIn) ? Math.max(0, expiresIn) : 0;
 
-  var countdownEl = document.getElementById("checkout-countdown");
+  var hourEl = document.getElementById("hour_show");
+  var minuteEl = document.getElementById("minute_show");
+  var secondEl = document.getElementById("second_show");
   var expiredEl = document.getElementById("checkout-expired");
   var orderBody = document.getElementById("checkout-order-body");
 
+  function pad(value) {
+    return (value < 10 ? "0" : "") + value;
+  }
+
   function renderCountdown() {
-    if (!countdownEl) return;
+    if (!hourEl || !minuteEl || !secondEl) return;
     var hours = Math.floor(remaining / 3600);
     var minutes = Math.floor((remaining % 3600) / 60);
     var seconds = remaining % 60;
-    countdownEl.textContent =
-      hours +
-      "时" +
-      (minutes < 10 ? "0" : "") +
-      minutes +
-      "分" +
-      (seconds < 10 ? "0" : "") +
-      seconds +
-      "秒";
+    hourEl.textContent = pad(hours);
+    minuteEl.textContent = pad(minutes);
+    secondEl.textContent = pad(seconds);
   }
 
   function markExpired() {
@@ -100,6 +100,16 @@
 
   if (statusUrl && activeStatuses.indexOf(paymentStatus) !== -1) {
     pollTimer = setInterval(pollStatus, 3000);
+  }
+
+  var detailsToggle = document.querySelector("[data-details-toggle]");
+  var detailsBody = document.getElementById("order-details");
+  if (detailsToggle && detailsBody) {
+    detailsToggle.addEventListener("click", function () {
+      var open = detailsToggle.getAttribute("aria-expanded") === "true";
+      detailsToggle.setAttribute("aria-expanded", open ? "false" : "true");
+      detailsBody.hidden = open;
+    });
   }
 
   var copyButton = document.getElementById("copy-amount");

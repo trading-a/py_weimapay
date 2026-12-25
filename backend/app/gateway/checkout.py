@@ -3,8 +3,10 @@ from __future__ import annotations
 import base64
 import io
 import json
+from datetime import timezone
 from pathlib import Path
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import qrcode
 from fastapi import APIRouter, Depends, Form, Request
@@ -53,6 +55,19 @@ def _channels_for(payment: Payment, publication: AppPublication) -> list[dict]:
     if payment.channel_type:
         return [c for c in channels if int(c.get("channel_type") or 0) == payment.channel_type]
     return channels
+
+
+def _channel_label(payment: Payment, publication: AppPublication) -> str:
+    channels = _channels_for(payment, publication)
+    if channels:
+        return str(channels[0].get("display_name") or "扫码支付")
+    return "扫码支付"
+
+
+def _local_time_text(value) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(ZoneInfo(get_settings().timezone)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _open_app_url(payment: Payment, payload: dict) -> str:
@@ -112,6 +127,8 @@ def _render(
             "amount_text": amount_text(payment.amount),
             "order_amount_text": amount_text(payment.order_amount),
             "channels": _channels_for(payment, publication),
+            "channel_label": _channel_label(payment, publication),
+            "created_at_text": _local_time_text(payment.created_at),
             "qr_data_url": qr,
             "pay_url": pay_url(payment),
             "error": error,
@@ -238,10 +255,19 @@ def simulate_success(token: str, db: Session = Depends(get_db)):
     return RedirectResponse(url=f"/c/{token}?paid=1", status_code=303)
 
 
+@assets_router.get("/static/checkout.css", include_in_schema=False)
+def checkout_css():
+    return FileResponse(
+        STATIC_DIR / "checkout.css",
+        media_type="text/css; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 @assets_router.get("/static/checkout.js", include_in_schema=False)
 def checkout_javascript():
     return FileResponse(
         STATIC_DIR / "checkout.js",
         media_type="application/javascript; charset=utf-8",
-        headers={"Cache-Control": "public, max-age=300"},
+        headers={"Cache-Control": "no-cache"},
     )

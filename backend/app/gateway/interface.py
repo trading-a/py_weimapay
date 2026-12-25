@@ -27,6 +27,7 @@ from app.services.payments import (
     payment_by_order_no,
     payment_by_public_id,
     snapshot_of,
+    start_attempt,
 )
 
 router = APIRouter()
@@ -165,6 +166,7 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
             payment, _attempt = create_scan_payment(db, publication, **order_kwargs)
         else:
             payment = create_payment(db, publication, **order_kwargs)
+            start_attempt(db, payment, publication, channel_type=channel_type)
         db.commit()
     except AppError as exc:
         db.rollback()

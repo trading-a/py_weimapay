@@ -53,7 +53,7 @@ def create_app() -> FastAPI:
         response.headers["X-Frame-Options"] = "DENY"
         if request.url.path.startswith("/c/"):
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; "
+                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                 "frame-ancestors 'none'; base-uri 'none'"
             )
         return response
