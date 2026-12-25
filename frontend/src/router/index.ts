@@ -25,55 +25,49 @@ const router = createRouter({
           path: 'statistics',
           name: 'statistics',
           component: () => import('../views/console/Statistics.vue'),
-          meta: { title: '数据统计', merchant: 'merchant:stats:read', appScope: true },
+          meta: { title: '数据统计', appScope: true },
         },
         {
           path: 'qrcodes',
           name: 'qrcodes',
           component: () => import('../views/console/QrCodes.vue'),
-          meta: { title: '二维码管理', merchant: 'merchant:qrcodes:read', appScope: true },
+          meta: { title: '二维码管理', appScope: true },
         },
         {
           path: 'payments',
           name: 'payments',
           component: () => import('../views/console/Payments.vue'),
-          meta: { title: '支付订单', merchant: 'merchant:payments:read', appScope: true },
+          meta: { title: '支付订单', appScope: true },
         },
         {
           path: 'payments/:id',
           name: 'payment-detail',
           component: () => import('../views/console/PaymentDetail.vue'),
-          meta: { title: '支付单详情', merchant: 'merchant:payments:read' },
+          meta: { title: '支付单详情' },
         },
         {
           path: 'refunds',
           name: 'refunds',
           component: () => import('../views/console/Refunds.vue'),
-          meta: { title: '退款记录', merchant: 'merchant:refunds:read', appScope: true },
+          meta: { title: '退款记录', appScope: true },
         },
         {
           path: 'notifications',
           name: 'notifications',
           component: () => import('../views/console/Notifications.vue'),
-          meta: { title: '通知记录', merchant: 'merchant:notifications:read', appScope: true },
+          meta: { title: '通知记录', appScope: true },
         },
         {
           path: 'app-push',
           name: 'app-push',
           component: () => import('../views/console/AppPush.vue'),
-          meta: { title: '到账监控', merchant: 'merchant:notifications:read', appScope: true },
+          meta: { title: '到账监控', appScope: true },
         },
         {
           path: 'apps',
           name: 'apps',
           component: () => import('../views/console/Apps.vue'),
-          meta: { title: '应用管理', merchant: 'merchant:apps:read' },
-        },
-        {
-          path: 'members',
-          name: 'members',
-          component: () => import('../views/console/Members.vue'),
-          meta: { title: '成员管理', merchant: 'merchant:members:read' },
+          meta: { title: '应用管理' },
         },
         {
           path: 'account',
@@ -85,7 +79,7 @@ const router = createRouter({
           path: 'settings',
           name: 'settings',
           component: () => import('../views/console/Settings.vue'),
-          meta: { title: '商户设置', merchant: 'merchant:settings:manage' },
+          meta: { title: '商户设置' },
         },
       ],
     },
@@ -100,10 +94,6 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   if (to.meta.guest && auth.me) return { name: 'dashboard' }
-  const merchant = to.meta.merchant as string | undefined
-  if (merchant && !auth.can(merchant)) {
-    return { name: 'dashboard' }
-  }
   return true
 })
 

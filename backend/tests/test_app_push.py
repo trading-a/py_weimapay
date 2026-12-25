@@ -164,6 +164,7 @@ def test_merchant_app_push_monitor_is_scoped_to_own_merchant(management, gateway
             public_id="mch_other_monitor",
             name="另一个商户",
             status="active",
+            owner_user_id=data["owner_id"],
         )
         db.add(other)
         db.flush()

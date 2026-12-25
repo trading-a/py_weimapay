@@ -16,7 +16,7 @@ const allowMerchantRegistration = ref(true)
 const subtitle = computed(() =>
   allowMerchantRegistration.value
     ? '先创建账号。填写商户名称会同时生成一份待审核的商户申请，审核通过后开启正式收款。'
-    : '当前仅开放账号注册，暂未开放新商户注册。注册后可登录并等待已有商户邀请你加入；已有账号可直接登录。',
+    : '当前仅开放账号注册，暂未开放新商户注册。注册后可登录并修改个人资料；新商户注册开放后再创建商户。',
 )
 
 onMounted(async () => {
@@ -49,10 +49,10 @@ async function submit() {
   <AuthFrame eyebrow="Create your workspace" title="开始使用微码支付" :subtitle="subtitle">
     <form class="auth-form" @submit.prevent="submit">
       <div class="two"><div class="auth-field"><label>姓名或称呼</label><input v-model="form.display_name" autocomplete="name" placeholder="如何称呼你" /></div><div class="auth-field"><label>邮箱地址</label><input v-model="form.email" type="email" autocomplete="email" placeholder="name@company.com" /></div></div>
-      <div v-if="allowMerchantRegistration" class="auth-field"><label>商户名称 <em>可选</em></label><input v-model="form.merchant_name" placeholder="例如：青禾数字服务" /><small>之后也可以在控制台创建或加入其他商户</small></div>
+      <div v-if="allowMerchantRegistration" class="auth-field"><label>商户名称 <em>可选</em></label><input v-model="form.merchant_name" placeholder="例如：青禾数字服务" /><small>之后也可以在控制台创建其他商户</small></div>
       <div v-else class="registration-closed">
         <strong>当前仅开放账号注册</strong>
-        <span>平台暂未开放新商户注册。你可以先创建账号，已有商户邀请你加入后即可使用对应的工作空间。</span>
+        <span>平台暂未开放新商户注册。你可以先创建账号，待新商户注册开放后创建并管理自己的商户。</span>
       </div>
       <div class="two"><div class="auth-field"><label>设置密码</label><input v-model="form.password" type="password" autocomplete="new-password" placeholder="至少 8 位" /></div><div class="auth-field"><label>确认密码</label><input v-model="form.confirm" type="password" autocomplete="new-password" placeholder="再次输入" /></div></div>
       <div v-if="error" class="auth-error">{{ error }}</div>

@@ -26,7 +26,7 @@ def _pending_merchant(db, email: str, name: str) -> Merchant:
     )
     db.add(user)
     db.flush()
-    merchant, _ = create_merchant(db, name=name, owner_user_id=user.id)
+    merchant = create_merchant(db, name=name, owner_user_id=user.id)
     db.commit()
     return merchant
 

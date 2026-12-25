@@ -25,7 +25,6 @@ from app.models import (
     ChannelAccount,
     Merchant,
     MerchantApp,
-    MerchantMember,
     NotificationAttempt,
     NotificationJob,
     Payment,
@@ -50,7 +49,6 @@ from app.services.control import (
 )
 from app.services.internal_client import gateway_request
 from app.services.notifications import redact_notification_url
-from app.services.permissions import MERCHANT_ROLE_LABELS
 from app.services.payments import (
     money_from_decimal,
     serialize_attempt,
@@ -113,35 +111,31 @@ def _merchant_names(db: Session) -> dict[int, str]:
 MERCHANT_USER_STATUSES = ("active", "disabled")
 
 
-def _merchant_user_memberships(
+def _merchant_user_merchants(
     db: Session, user_ids: list[int]
 ) -> dict[int, list[dict]]:
     result: dict[int, list[dict]] = {user_id: [] for user_id in user_ids}
     if not user_ids:
         return result
-    rows = db.execute(
-        select(MerchantMember, Merchant)
-        .join(Merchant, Merchant.id == MerchantMember.merchant_id)
-        .where(MerchantMember.user_id.in_(user_ids))
-        .order_by(MerchantMember.id)
-    ).all()
-    for member, merchant in rows:
-        result[member.user_id].append(
+    rows = db.scalars(
+        select(Merchant)
+        .where(Merchant.owner_user_id.in_(user_ids))
+        .order_by(Merchant.id)
+    )
+    for merchant in rows:
+        result[merchant.owner_user_id].append(
             {
-                "id": member.id,
                 "merchant_id": merchant.id,
                 "merchant_public_id": merchant.public_id,
                 "merchant_name": merchant.name,
                 "merchant_status": merchant.status,
-                "role": member.role,
-                "role_label": MERCHANT_ROLE_LABELS.get(member.role, member.role),
-                "created_at": iso_utc(member.created_at),
+                "created_at": iso_utc(merchant.created_at),
             }
         )
     return result
 
 
-def _merchant_user_view(user: User, memberships: list[dict]) -> dict:
+def _merchant_user_view(user: User, merchants: list[dict]) -> dict:
     return {
         "id": user.id,
         "email": user.email,
@@ -149,8 +143,8 @@ def _merchant_user_view(user: User, memberships: list[dict]) -> dict:
         "status": user.status,
         "last_login_at": iso_utc(user.last_login_at),
         "created_at": iso_utc(user.created_at),
-        "membership_count": len(memberships),
-        "memberships": memberships,
+        "merchant_count": len(merchants),
+        "merchants": merchants,
     }
 
 
@@ -159,7 +153,7 @@ def _merchant_user_or_404(db: Session, user_id: int) -> User:
     if (
         user is None
         or db.scalar(
-            select(MerchantMember.id).where(MerchantMember.user_id == user_id).limit(1)
+            select(Merchant.id).where(Merchant.owner_user_id == user_id).limit(1)
         )
         is None
     ):
@@ -527,26 +521,21 @@ def merchant_users(
     q: str | None = None,
     status: str | None = None,
     merchant_id: int | None = None,
-    role: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:merchant_user:list")),
 ):
-    member_scope = select(MerchantMember.user_id)
+    owner_scope = select(Merchant.owner_user_id)
     if merchant_id:
-        member_scope = member_scope.where(MerchantMember.merchant_id == merchant_id)
-    if role:
-        member_scope = member_scope.where(MerchantMember.role == role)
-    stmt = select(User).where(User.id.in_(member_scope))
+        owner_scope = owner_scope.where(Merchant.id == merchant_id)
+    stmt = select(User).where(User.id.in_(owner_scope))
     if status:
         stmt = stmt.where(User.status == status)
     if q and q.strip():
         term = f"%{q.strip()}%"
-        merchant_user_ids = (
-            select(MerchantMember.user_id)
-            .join(Merchant, Merchant.id == MerchantMember.merchant_id)
-            .where(or_(Merchant.name.like(term), Merchant.public_id.like(term)))
+        merchant_user_ids = select(Merchant.owner_user_id).where(
+            or_(Merchant.name.like(term), Merchant.public_id.like(term))
         )
         stmt = stmt.where(
             or_(
@@ -559,8 +548,8 @@ def merchant_users(
     rows = list(
         db.scalars(stmt.order_by(User.id.desc()).offset((page - 1) * page_size).limit(page_size))
     )
-    memberships = _merchant_user_memberships(db, [row.id for row in rows])
-    items = [_merchant_user_view(row, memberships.get(row.id, [])) for row in rows]
+    merchants = _merchant_user_merchants(db, [row.id for row in rows])
+    items = [_merchant_user_view(row, merchants.get(row.id, [])) for row in rows]
     return _page(items, total, page, page_size)
 
 
@@ -601,9 +590,9 @@ def edit_merchant_user_status(
             request=request,
         )
         db.commit()
-    memberships = _merchant_user_memberships(db, [user.id])
+    merchants = _merchant_user_merchants(db, [user.id])
     return success(
-        _merchant_user_view(user, memberships.get(user.id, [])),
+        _merchant_user_view(user, merchants.get(user.id, [])),
         "商户用户已停用" if status == "disabled" else "商户用户已启用",
     )
 

@@ -118,7 +118,7 @@ onMounted(async () => {
           <div class="dl-guide-copy">
             <span class="eyebrow light">Monitor setup</span>
             <h2>监控端怎么配？<br>扫码或粘贴同一份配置。</h2>
-            <p>配置二维码和配置字符串在商户控制台的“应用管理 → 监控端配置”里，仅具备应用管理权限的成员可以查看。</p>
+            <p>配置二维码和配置字符串在商户控制台的“应用管理 → 监控端配置”里，仅商户归属账号可以查看。</p>
             <div class="dl-guide-actions">
               <router-link class="btn btn-clay" :to="auth.me ? '/console/apps' : '/login'">前往应用管理 <span>↗</span></router-link>
               <router-link class="btn dl-ghost" to="/docs/api">查看接口文档</router-link>

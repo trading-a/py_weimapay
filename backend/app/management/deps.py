@@ -22,16 +22,12 @@ def csrf_auth(request: Request, ctx: AuthContext = Depends(get_auth)) -> AuthCon
     return ctx
 
 
-def require_scope_permission(
-    ctx: AuthContext, *, platform: str | None = None, merchant: str | None = None
-) -> None:
+def require_scope_permission(ctx: AuthContext, *, platform: str | None = None) -> None:
     if ctx.is_platform:
         if not platform or platform not in ctx.permissions:
             raise forbidden()
         return
-    if ctx.merchant_id is not None:
-        if not merchant or merchant not in ctx.permissions:
-            raise forbidden()
+    if ctx.merchant_id is not None and ctx.merchant is not None:
         return
     raise forbidden()
 
@@ -41,10 +37,8 @@ def require_platform(ctx: AuthContext, permission: str) -> None:
         raise forbidden()
 
 
-def require_active_merchant(ctx: AuthContext, permission: str) -> int:
+def require_active_merchant(ctx: AuthContext) -> int:
     if ctx.is_platform or ctx.merchant_id is None or not ctx.merchant:
         raise forbidden("请先进入一个商户控制台")
-    if permission not in ctx.permissions:
-        raise forbidden()
     return ctx.merchant_id
 

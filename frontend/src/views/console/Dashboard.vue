@@ -86,18 +86,18 @@ const scope = useScopedLoader(load)
         <a href="/api/auth/platform-entry" target="_blank" rel="noopener">
           <el-button type="primary">进入平台管理后台</el-button>
         </a>
-        <p class="console-muted dashboard-notice__foot">需要使用商户控制台管理应用、成员和收款时，请使用独立的商户账号登录，不要把商户成员身份加到平台员工账号上。</p>
+        <p class="console-muted dashboard-notice__foot">需要使用商户控制台管理应用和收款时，请使用独立的商户账号登录，不要把商户归属加到平台员工账号上。</p>
       </section>
     </template>
 
     <template v-else-if="data?.needs_merchant && !canCreateMerchant">
       <ConsolePageHeader
         title="新商户注册暂未开放"
-        description="平台管理员已暂时关闭新商户注册。你的账号仍然有效，可以等待已有商户邀请你加入成员。"
+        description="平台管理员已暂时关闭新商户注册。你的账号仍然有效；新商户注册开放后可以创建并管理自己的商户。"
       />
       <section class="console-card dashboard-notice">
         <h3>暂时不能创建新的商户工作空间</h3>
-        <p class="console-muted">平台当前暂未开放新商户注册。已有商户可以邀请你的账号加入，加入后即可使用对应的工作空间；你仍可在账号设置中修改个人资料和密码。</p>
+        <p class="console-muted">平台当前暂未开放新商户注册。开放后你可以在控制台创建并管理自己的商户；当前仍可在账号设置中修改个人资料和密码。</p>
       </section>
     </template>
 

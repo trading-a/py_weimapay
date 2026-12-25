@@ -22,15 +22,8 @@ from app.models import (
     ChannelAccount,
     Merchant,
     MerchantApp,
-    MerchantMember,
     QrCode,
     User,
-)
-from app.services.permissions import (
-    MERCHANT_ROLE_LABELS,
-    MERCHANT_ROLE_PERMISSIONS,
-    PLATFORM_ROLE_LABELS,
-    permissions_for,
 )
 from app.services.system_configs import get_platform_features
 from app.services.urls import normalize_domains, parse_list, validate_callback_url
@@ -56,7 +49,7 @@ def create_merchant(
     contact_name: str = "",
     contact_phone: str = "",
     remark: str = "",
-) -> tuple[Merchant, MerchantMember]:
+) -> Merchant:
     name = (name or "").strip()
     if not name or len(name) > 100:
         raise bad_request("请输入不超过 100 个字符的商户名称")
@@ -71,17 +64,14 @@ def create_merchant(
         contact_phone=(contact_phone or "")[:40],
         remark=(remark or "")[:500],
         status="pending",
-        created_by_user_id=owner_user_id,
+        owner_user_id=owner_user_id,
     )
     db.add(merchant)
     db.flush()
-    member = MerchantMember(user_id=owner_user_id, merchant_id=merchant.id, role="owner")
-    db.add(member)
-    db.flush()
-    return merchant, member
+    return merchant
 
 
-def serialize_merchant(merchant: Merchant, *, role: str | None = None) -> dict:
+def serialize_merchant(merchant: Merchant) -> dict:
     return {
         "id": merchant.id,
         "public_id": merchant.public_id,
@@ -94,21 +84,16 @@ def serialize_merchant(merchant: Merchant, *, role: str | None = None) -> dict:
         "review_reason": merchant.review_reason,
         "approved_at": iso_utc(merchant.approved_at),
         "created_at": iso_utc(merchant.created_at),
-        "role": role,
-        "role_label": MERCHANT_ROLE_LABELS.get(role or "", ""),
     }
 
 
 def serialize_me(db: Session, ctx) -> dict:  # noqa: ANN001
-    memberships = []
-    rows = db.execute(
-        select(MerchantMember, Merchant)
-        .join(Merchant, Merchant.id == MerchantMember.merchant_id)
-        .where(MerchantMember.user_id == ctx.user.id)
-        .order_by(Merchant.id)
-    ).all()
-    for membership, merchant in rows:
-        memberships.append(serialize_merchant(merchant, role=membership.role))
+    merchants = [
+        serialize_merchant(merchant)
+        for merchant in db.scalars(
+            select(Merchant).where(Merchant.owner_user_id == ctx.user.id).order_by(Merchant.id)
+        )
+    ]
     return {
         "user": {
             "id": ctx.user.id,
@@ -122,12 +107,9 @@ def serialize_me(db: Session, ctx) -> dict:  # noqa: ANN001
         "active_scope": {
             "type": ctx.session.active_scope_type,
             "merchant_id": ctx.session.active_merchant_id,
-            "merchant": serialize_merchant(ctx.merchant, role=ctx.membership.role)
-            if ctx.merchant and ctx.membership
-            else None,
+            "merchant": serialize_merchant(ctx.merchant) if ctx.merchant else None,
         },
-        "memberships": memberships,
-        "permissions": sorted(ctx.permissions),
+        "merchants": merchants,
         "csrf_token": ctx.session.csrf_token,
         "is_platform": ctx.is_platform,
         "platform_admin_entry": bool(ctx.user.platform_role),
@@ -453,17 +435,6 @@ def channel_fee_for_app(app: MerchantApp) -> int:
     return app.fee_bps
 
 
-def ensure_owner(db: Session, merchant_id: int, user_id: int) -> None:
-    member = db.scalar(
-        select(MerchantMember).where(
-            MerchantMember.user_id == user_id,
-            MerchantMember.merchant_id == merchant_id,
-        )
-    )
-    if member is None or member.role != "owner":
-        raise bad_request("需要商户所有者执行此操作")
-
-
 def update_merchant_profile(db: Session, merchant: Merchant, payload: dict) -> Merchant:
     name = str(payload.get("name", merchant.name)).strip()
     if not name or len(name) > 100:
@@ -477,64 +448,3 @@ def update_merchant_profile(db: Session, merchant: Merchant, payload: dict) -> M
     db.flush()
     return merchant
 
-
-def list_merchant_members(db: Session, merchant_id: int) -> list[dict]:
-    rows = db.execute(
-        select(MerchantMember, User)
-        .join(User, User.id == MerchantMember.user_id)
-        .where(MerchantMember.merchant_id == merchant_id)
-        .order_by(MerchantMember.id)
-    ).all()
-    return [
-        {
-            "id": member.id,
-            "user_id": user.id,
-            "email": user.email,
-            "display_name": user.display_name,
-            "role": member.role,
-            "role_label": MERCHANT_ROLE_LABELS.get(member.role, member.role),
-            "created_at": iso_utc(member.created_at),
-        }
-        for member, user in rows
-    ]
-
-
-def add_merchant_member(
-    db: Session, merchant_id: int, email: str, role: str
-) -> MerchantMember:
-    if role not in MERCHANT_ROLE_PERMISSIONS:
-        raise bad_request("成员角色不正确")
-    user = db.scalar(select(User).where(User.email == (email or "").strip().lower()))
-    if user is None:
-        raise not_found("该邮箱尚未注册，请先让对方注册账号")
-    existing = db.scalar(
-        select(MerchantMember).where(
-            MerchantMember.user_id == user.id,
-            MerchantMember.merchant_id == merchant_id,
-        )
-    )
-    if existing:
-        raise conflict("该用户已经是此商户成员")
-    member = MerchantMember(user_id=user.id, merchant_id=merchant_id, role=role)
-    db.add(member)
-    db.flush()
-    return member
-
-
-def change_member_role(db: Session, member: MerchantMember, role: str) -> MerchantMember:
-    if role not in MERCHANT_ROLE_PERMISSIONS:
-        raise bad_request("成员角色不正确")
-    if member.role == "owner" and role != "owner":
-        owners = list(
-            db.scalars(
-                select(MerchantMember).where(
-                    MerchantMember.merchant_id == member.merchant_id,
-                    MerchantMember.role == "owner",
-                )
-            )
-        )
-        if len(owners) <= 1:
-            raise bad_request("商户至少需要保留一个所有者")
-    member.role = role
-    db.flush()
-    return member

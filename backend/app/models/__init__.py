@@ -49,17 +49,7 @@ class Merchant(TimeColumns, ControlBase):
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
     review_reason: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_by_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-
-class MerchantMember(TimeColumns, ControlBase):
-    __tablename__ = "ctl_memberships"
-    __table_args__ = (UniqueConstraint("user_id", "merchant_id", name="uq_member_user_merchant"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    merchant_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    owner_user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
 
 
 class MerchantApp(TimeColumns, ControlBase):
@@ -395,7 +385,6 @@ class AppPushLog(GatewayBase):
 ALL_CONTROL_TABLES = [
     "ctl_users",
     "ctl_merchants",
-    "ctl_memberships",
     "ctl_apps",
     "ctl_app_publications",
     "ctl_channels",

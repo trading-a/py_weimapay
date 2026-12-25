@@ -13,8 +13,6 @@ export interface Merchant {
   review_reason: string
   approved_at: string | null
   created_at: string
-  role?: string | null
-  role_label?: string
 }
 
 export interface Me {
@@ -26,8 +24,7 @@ export interface Me {
     last_login_at?: string | null
   }
   active_scope: { type: 'platform' | 'merchant' | 'patron'; merchant_id: number | null; merchant: Merchant | null }
-  memberships: Merchant[]
-  permissions: string[]
+  merchants: Merchant[]
   csrf_token: string
   created_merchant?: { id: number; name: string; status: string } | null
   platform_admin_entry?: boolean
@@ -43,7 +40,6 @@ export const useAuthStore = defineStore('auth', {
     loaded: false,
   }),
   getters: {
-    permissions: (state) => new Set(state.me?.permissions || []),
     merchant: (state) => state.me?.active_scope.merchant || null,
     displayName: (state) => state.me?.user.display_name || '',
     isPatron(): boolean {
@@ -90,9 +86,6 @@ export const useAuthStore = defineStore('auth', {
       const me = (await http.post('/auth/switch-scope', { type, merchant_id: merchantId })) as unknown as Me
       this.apply(me)
       return me
-    },
-    can(permission: string) {
-      return this.permissions.has(permission)
     },
   },
 })

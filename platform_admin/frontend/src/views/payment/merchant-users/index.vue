@@ -3,14 +3,14 @@
     <div class="page-header">
       <div>
         <h2>商户用户</h2>
-        <p>查看商户所有者和成员账号，必要时管理密码或停用、恢复其商户门户登录。</p>
+        <p>查看拥有商户的门户账号，必要时管理密码或停用、恢复其商户门户登录。</p>
       </div>
     </div>
     <el-alert
       type="info"
       :closable="false"
       show-icon
-      title="这里管理商户门户的登录账号；成员关系和角色由商户所有者维护。停用后该用户无法登录、现有会话立即失效；修改或重置密码会更新该账号在所有所属商户的登录密码，并立即退出其全部商户门户会话。两者都不会删除成员关系，也不会修改平台员工账号。"
+      title="这里管理商户门户的登录账号；商户归属由账号自身维护。停用后该用户无法登录、现有会话立即失效；修改或重置密码会更新该账号的登录密码，并立即退出其全部商户门户会话。两者都不会改变商户归属，也不会修改平台员工账号。"
       style="margin-bottom: 14px"
     />
     <div class="search-panel">
@@ -25,12 +25,6 @@
         <el-option label="正常" value="active" />
         <el-option label="已停用" value="disabled" />
       </el-select>
-      <el-select v-model="filters.role" clearable placeholder="全部角色" style="width: 140px">
-        <el-option label="所有者" value="owner" />
-        <el-option label="财务" value="finance" />
-        <el-option label="开发者" value="developer" />
-        <el-option label="只读成员" value="viewer" />
-      </el-select>
       <el-button type="primary" @click="search">查询</el-button>
       <el-button @click="reset">重置</el-button>
     </div>
@@ -43,25 +37,24 @@
             <div class="sub">{{ row.email }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="所属商户 / 角色" min-width="280">
+        <el-table-column label="拥有商户" min-width="280">
           <template #default="{ row }">
-            <div v-for="membership in row.memberships" :key="membership.id" class="membership">
-              <span class="merchant-name">{{ membership.merchant_name }}</span>
-              <el-tag size="small" effect="plain">{{ membership.role_label }}</el-tag>
+            <div v-for="merchant in row.merchants" :key="merchant.merchant_id" class="merchant-entry">
+              <span class="merchant-name">{{ merchant.merchant_name }}</span>
               <el-tag
-                v-if="membership.merchant_status === 'suspended'"
+                v-if="merchant.merchant_status === 'suspended'"
                 size="small"
                 type="danger"
                 effect="plain"
               >商户已暂停</el-tag>
               <el-tag
-                v-else-if="membership.merchant_status === 'pending'"
+                v-else-if="merchant.merchant_status === 'pending'"
                 size="small"
                 type="warning"
                 effect="plain"
               >商户待审核</el-tag>
             </div>
-            <span v-if="!row.memberships.length" class="muted">—</span>
+            <span v-if="!row.merchants.length" class="muted">—</span>
           </template>
         </el-table-column>
         <el-table-column label="账号状态" width="100">
@@ -135,18 +128,17 @@
           <el-descriptions-item label="注册时间">{{ dateTime(drawer.row.created_at) }}</el-descriptions-item>
           <el-descriptions-item label="最近登录">{{ dateTime(drawer.row.last_login_at) }}</el-descriptions-item>
         </el-descriptions>
-        <h4 class="drawer-title">所属商户（{{ drawer.row.membership_count }}）</h4>
-        <el-table :data="drawer.row.memberships" size="small" border>
+        <h4 class="drawer-title">拥有商户（{{ drawer.row.merchant_count }}）</h4>
+        <el-table :data="drawer.row.merchants" size="small" border>
           <el-table-column label="商户" min-width="160">
-            <template #default="{ row: membership }">
-              <b>{{ membership.merchant_name }}</b>
-              <div class="sub">{{ membership.merchant_public_id }}</div>
+            <template #default="{ row: merchant }">
+              <b>{{ merchant.merchant_name }}</b>
+              <div class="sub">{{ merchant.merchant_public_id }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="role_label" label="角色" width="90" />
           <el-table-column label="商户状态" width="100">
-            <template #default="{ row: membership }">
-              {{ merchantStatus[membership.merchant_status] || membership.merchant_status }}
+            <template #default="{ row: merchant }">
+              {{ merchantStatus[merchant.merchant_status] || merchant.merchant_status }}
             </template>
           </el-table-column>
         </el-table>
@@ -178,13 +170,13 @@
         v-if="dialog.status === 'disabled'"
         type="warning"
         :closable="false"
-        title="停用后该用户无法登录商户门户，现有登录会话立即失效；不会删除商户成员关系。"
+        title="停用后该用户无法登录商户门户，现有登录会话立即失效；不会改变商户归属。"
       />
       <el-alert
         v-else
         type="info"
         :closable="false"
-        title="启用后该用户可重新登录商户门户，原有成员关系仍然有效。"
+        title="启用后该用户可重新登录商户门户，原有商户归属仍然有效。"
       />
       <p class="dialog-target">{{ dialog.target?.display_name }}（{{ dialog.target?.email }}）</p>
       <el-form label-position="top" style="margin-top: 12px">
@@ -223,7 +215,7 @@
           type="warning"
           :closable="false"
           show-icon
-          title="修改后旧密码立即失效，该账号在所有所属商户的现有登录会话都会退出。无需填写原密码；不会改变成员关系、角色或账号状态。"
+          title="修改后旧密码立即失效，该账号的现有登录会话都会退出。无需填写原密码；不会改变商户归属或账号状态。"
         />
         <p class="dialog-target">
           {{ changeDialog.target.display_name }}（{{ changeDialog.target.email }}）
@@ -364,7 +356,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const loading = ref(false)
-const filters = reactive({ q: '', status: '', role: '' })
+const filters = reactive({ q: '', status: '' })
 const canManage = computed(() => auth.hasPerm('payment:merchant_user:manage'))
 const canManagePassword = computed(() => auth.hasPerm('payment:merchant_user:password'))
 const drawer = reactive<{ visible: boolean; row: any | null }>({ visible: false, row: null })
@@ -415,7 +407,6 @@ async function load() {
         page_size: pageSize,
         q: filters.q || undefined,
         status: filters.status || undefined,
-        role: filters.role || undefined,
       },
     })
     rows.value = res.items
@@ -439,7 +430,6 @@ function search() {
 function reset() {
   filters.q = ''
   filters.status = ''
-  filters.role = ''
   search()
 }
 
@@ -664,14 +654,14 @@ onMounted(load)
   color: #939c96;
   margin-top: 3px;
 }
-.membership {
+.merchant-entry {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
   line-height: 22px;
 }
-.membership + .membership {
+.membership + .merchant-entry {
   margin-top: 4px;
 }
 .merchant-name {

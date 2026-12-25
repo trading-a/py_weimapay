@@ -68,7 +68,6 @@ def test_statistics_trends_channels_status_and_filters(management, data):
         db.close()
 
     me = login(management, data["merchant_email"], data["merchant_password"])
-    assert "merchant:stats:read" in me["permissions"]
     response = management.get("/api/console/statistics", params={"days": 30})
     assert response.status_code == 200, response.text
     stats = response.json()
@@ -173,7 +172,6 @@ def test_statistics_by_qrcode_names_refunds_other_and_idle(management, data):
         db.close()
 
     me = login(management, data["merchant_email"], data["merchant_password"])
-    assert "merchant:stats:read" in me["permissions"]
     stats = management.get("/api/console/statistics", params={"days": 30}).json()
     assert stats["totals"]["paid_amount"] == 5000
     assert stats["totals"]["refund_amount"] == 500

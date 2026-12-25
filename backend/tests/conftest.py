@@ -94,7 +94,7 @@ def data():
         )
         db.add(owner)
         db.flush()
-        merchant, _ = create_merchant(
+        merchant = create_merchant(
             db,
             name="测试商户",
             owner_user_id=owner.id,

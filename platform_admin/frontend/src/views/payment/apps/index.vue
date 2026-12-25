@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <div class="page-header"><div><h2>应用概览（只读）</h2><p>跨商户查看应用接入方式、渠道和费率；不显示密钥，也不能修改应用。</p></div></div>
-    <el-alert type="info" :closable="false" show-icon title="应用的新增、配置和密钥轮换由对应商户在独立商户工作台完成。平台管理员不设置商户成员身份。" style="margin-bottom: 14px" />
+    <el-alert type="info" :closable="false" show-icon title="应用的新增、配置和密钥轮换由对应商户在独立商户工作台完成。平台管理员不设置商户归属。" style="margin-bottom: 14px" />
     <div class="search-panel">
       <el-input v-model="q" clearable placeholder="应用名称 / 公开 ID / 接入号" style="width: 260px" @keyup.enter="search" />
       <el-select v-model="merchantId" clearable filterable placeholder="全部商户" style="width: 190px" @change="search">

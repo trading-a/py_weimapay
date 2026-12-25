@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import {
   ArrowDown, Bell, Cellphone, DataAnalysis, Download, Expand, Fold, Grid,
   OfficeBuilding, Picture, Reading, RefreshLeft, Setting, Shop, SwitchButton,
-  Tickets, TrendCharts, User,
+  Tickets, TrendCharts,
 } from '@element-plus/icons-vue'
 import BrandMark from '../components/BrandMark.vue'
 import AppScopePicker from '../components/AppScopePicker.vue'
@@ -27,13 +27,13 @@ const currentLabel = computed(() => {
   if (auth.me?.platform_admin_entry && !hasMerchant.value) return '平台管理账号'
   return auth.merchant?.name || '个人账号'
 })
-const roleLabel = computed(() => {
+const workspaceHint = computed(() => {
   if (auth.me?.platform_admin_entry && !hasMerchant.value) return '平台员工账号'
-  return auth.me?.active_scope.merchant?.role_label
+  return hasMerchant.value ? '商户归属账号' : ''
 })
 const initial = computed(() => (auth.displayName || 'U').slice(0, 1))
 
-interface NavLink { label: string; icon: Component; to?: string; href?: string; need?: string }
+interface NavLink { label: string; icon: Component; to?: string; href?: string }
 interface NavGroup { label: string; icon: Component; items: NavLink[]; externalItems?: NavLink[] }
 
 const navGroups = computed<NavGroup[]>(() => {
@@ -41,27 +41,23 @@ const navGroups = computed<NavGroup[]>(() => {
   if (hasMerchant.value) {
     run.push({ label: '商户经营', icon: DataAnalysis, items: [
       { to: '/console', label: '经营概览', icon: DataAnalysis },
-      { to: '/console/statistics', label: '数据统计', icon: TrendCharts, need: 'merchant:stats:read' },
-      { to: '/console/payments', label: '支付订单', icon: Tickets, need: 'merchant:payments:read' },
-      { to: '/console/qrcodes', label: '二维码管理', icon: Picture, need: 'merchant:qrcodes:read' },
-      { to: '/console/refunds', label: '退款记录', icon: RefreshLeft, need: 'merchant:refunds:read' },
-      { to: '/console/notifications', label: '通知记录', icon: Bell, need: 'merchant:notifications:read' },
-      { to: '/console/app-push', label: '到账监控', icon: Cellphone, need: 'merchant:notifications:read' },
+      { to: '/console/statistics', label: '数据统计', icon: TrendCharts },
+      { to: '/console/payments', label: '支付订单', icon: Tickets },
+      { to: '/console/qrcodes', label: '二维码管理', icon: Picture },
+      { to: '/console/refunds', label: '退款记录', icon: RefreshLeft },
+      { to: '/console/notifications', label: '通知记录', icon: Bell },
+      { to: '/console/app-push', label: '到账监控', icon: Cellphone },
     ] })
-    run.push({ label: '接入与团队', icon: Grid, items: [
-      { to: '/console/apps', label: '应用管理', icon: Grid, need: 'merchant:apps:read' },
-      { to: '/console/members', label: '成员管理', icon: User, need: 'merchant:members:read' },
-      { to: '/console/settings', label: '商户设置', icon: Setting, need: 'merchant:settings:manage' },
+    run.push({ label: '接入与设置', icon: Grid, items: [
+      { to: '/console/apps', label: '应用管理', icon: Grid },
+      { to: '/console/settings', label: '商户设置', icon: Setting },
     ] })
     run.push({ label: '接入帮助', icon: Reading, items: [], externalItems: [
       { href: '/docs/api', label: '接口文档', icon: Reading },
       { href: '/downloads', label: '工具下载', icon: Download },
     ] })
   }
-  return run.map((group) => ({
-    ...group,
-    items: group.items.filter((item) => !item.need || auth.can(item.need)),
-  })).filter((group) => group.items.length || group.externalItems?.length)
+  return run.filter((group) => group.items.length || group.externalItems?.length)
 })
 
 const openGroups = computed(() => navGroups.value.map((group) => group.label))
@@ -148,18 +144,18 @@ onMounted(async () => {
         >
           <button class="console-workspace-button" type="button">
             <span class="console-workspace-glyph">商</span>
-            <span class="console-workspace-name">{{ currentLabel }}<small>{{ roleLabel }}</small></span>
+            <span class="console-workspace-name">{{ currentLabel }}<small>{{ workspaceHint }}</small></span>
             <el-icon><ArrowDown /></el-icon>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item
-                v-for="m in auth.me?.memberships || []"
+                v-for="m in auth.me?.merchants || []"
                 :key="m.id"
                 :command="{ type: 'merchant', merchant_id: m.id }"
                 :disabled="auth.merchant?.id === m.id"
               >
-                <span>{{ m.name }} <small class="console-muted">{{ m.role_label }}</small></span>
+                <span>{{ m.name }}</span>
               </el-dropdown-item>
               <el-dropdown-item v-if="!auth.me?.platform_admin_entry && canCreateMerchant" divided command="__new">＋ 创建商户</el-dropdown-item>
             </el-dropdown-menu>
@@ -167,7 +163,7 @@ onMounted(async () => {
         </el-dropdown>
         <div v-else class="console-workspace-button console-workspace-button--static">
           <span class="console-workspace-glyph console-workspace-glyph--platform">平</span>
-          <span class="console-workspace-name">{{ currentLabel }}<small>{{ roleLabel }}</small></span>
+          <span class="console-workspace-name">{{ currentLabel }}<small>{{ workspaceHint }}</small></span>
         </div>
       </div>
 

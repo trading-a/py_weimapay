@@ -16,7 +16,7 @@ onMounted(async () => {
 const features = [
   { no: '01', title: '接入简单，字段清晰', text: '按接口文档完成签名、下单和回调接入，原有业务系统不需要推翻重做。', tag: '快速接入' },
   { no: '02', title: '到账有依据，通知可追踪', text: '平台以确认的到账结果为准，页面跳转不会当作到账。通知失败会自动重试，每次结果都能在控制台查看。', tag: '到账清楚' },
-  { no: '03', title: '一个控制台，管好收款日常', text: '支付订单、退款、二维码和经营数据集中查看，老板、财务和开发按职责协作，日常查账不用来回找记录。', tag: '统一管理' },
+  { no: '03', title: '一个控制台，管好收款日常', text: '支付订单、退款、二维码和经营数据集中查看，日常查账不用来回找记录。', tag: '统一管理' },
 ]
 const steps = [
   { no: '1', title: '注册并提交资料', text: '创建账号，填写基本联系信息并提交商户申请。' },
@@ -44,7 +44,7 @@ const steps = [
             <div class="hero-trust">
               <div><b>接口简单清晰</b><small>按接口文档完成接入</small></div>
               <div><b>到账结果可查</b><small>每笔订单都有处理记录</small></div>
-              <div><b>团队按职责协作</b><small>老板、财务和开发各司其职</small></div>
+              <div><b>商户独立管理</b><small>一个账号管理自己的商户</small></div>
             </div>
           </div>
           <div class="hero-art" aria-hidden="true">
@@ -81,7 +81,7 @@ const steps = [
       <section class="section capabilities" id="capabilities">
         <div class="section-head">
           <div><span class="eyebrow">为日常经营而设计</span><h2>支付这件事，<br>清楚比花哨更重要。</h2></div>
-          <p>从顾客付款到退款和通知，每个环节都有清晰的记录，团队协作也有章可循。</p>
+          <p>从顾客付款到退款和通知，每个环节都有清晰的记录，查账和处理都有章可循。</p>
         </div>
         <div class="feature-grid">
           <article v-for="item in features" :key="item.no" class="feature-card">

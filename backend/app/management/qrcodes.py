@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.errors import bad_request, forbidden, not_found
-from app.management.deps import csrf_auth, get_auth, require_platform
+from app.core.errors import bad_request, not_found
+from app.management.deps import csrf_auth, get_auth, require_active_merchant, require_platform
 from app.models import Merchant, MerchantApp, QrCode
 from app.services.app_scope import resolve_app_scope
 from app.services.auth import AuthContext, add_audit
@@ -33,15 +33,15 @@ def _scope_query(query, ctx: AuthContext):  # noqa: ANN001
 def _require_read(ctx: AuthContext) -> None:
     if ctx.is_platform:
         require_platform(ctx, "platform:qrcodes:read")
-    elif "merchant:qrcodes:read" not in ctx.permissions:
-        raise forbidden("没有查看二维码的权限")
+    else:
+        require_active_merchant(ctx)
 
 
 def _require_manage(ctx: AuthContext) -> None:
     if ctx.is_platform:
         require_platform(ctx, "platform:qrcodes:manage")
-    elif ctx.merchant_id is None or "merchant:qrcodes:manage" not in ctx.permissions:
-        raise forbidden("没有管理二维码的权限")
+    else:
+        require_active_merchant(ctx)
 
 
 def _qr_for_scope(db: Session, ctx: AuthContext, qr_id: int) -> QrCode:

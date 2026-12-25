@@ -21,7 +21,7 @@ let loadSequence = 0
 let observer: IntersectionObserver | null = null
 
 const nextAction = computed(() => {
-  if (auth.merchant && auth.can('merchant:apps:read')) {
+  if (auth.merchant) {
     return { to: '/console/apps', kicker: '下一步', title: '前往应用管理配置接入和监控端 →' }
   }
   if (!auth.me) {

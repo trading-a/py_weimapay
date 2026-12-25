@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal
 from app.core.timeutil import now_utc
 from app.management.main import app as management_app
-from app.models import AuditLog, MerchantApp, MerchantMember, QrCode, User
+from app.models import AuditLog, MerchantApp, QrCode, User
 from app.services.auth import hash_password
 from app.services.control import create_app, create_merchant
 from conftest import login
@@ -166,27 +166,25 @@ def test_qrcode_permissions_image_validation_and_ocr_outage(management, data, mo
     assert "OCR 服务暂不可用" in created.json()["recognition"]["warning"]
     qr_id = created.json()["qrcode"]["id"]
 
-    # 只读成员的会话：可以查看，不可以新增。
+    # 不属于任何商户的账号不能查看或新增该商户的二维码。
     db = SessionLocal()
     try:
-        viewer = User(
-            email="viewer@test.local",
+        outsider = User(
+            email="outsider@test.local",
             password_hash=hash_password("Viewer@123456"),
-            display_name="只读成员",
+            display_name="无商户账号",
             status="active",
         )
-        db.add(viewer)
-        db.flush()
-        db.add(MerchantMember(user_id=viewer.id, merchant_id=data["merchant_id"], role="viewer"))
+        db.add(outsider)
         db.commit()
     finally:
         db.close()
-    with TestClient(management_app, base_url="http://127.0.0.1:8000") as viewer_client:
-        viewer_me = login(viewer_client, "viewer@test.local", "Viewer@123456")
-        assert viewer_client.get("/api/console/qrcodes").status_code == 200
-        denied = viewer_client.post(
+    with TestClient(management_app, base_url="http://127.0.0.1:8000") as outsider_client:
+        outsider_me = login(outsider_client, "outsider@test.local", "Viewer@123456")
+        assert outsider_client.get("/api/console/qrcodes").status_code == 403
+        denied = outsider_client.post(
             "/api/console/qrcodes",
-            headers=_headers(viewer_me),
+            headers=_headers(outsider_me),
             files={"file": ("qr.png", _qr_png(), "image/png")},
             data={"name": "越权", "channel": "wechat_qr", "amount_mode": "any", "app_public_id": data["app_public_id"]},
         )
@@ -203,7 +201,7 @@ def test_qrcode_permissions_image_validation_and_ocr_outage(management, data, mo
         )
         db.add(other)
         db.flush()
-        merchant, _ = create_merchant(db, name="其他二维码商户", owner_user_id=other.id)
+        merchant = create_merchant(db, name="其他二维码商户", owner_user_id=other.id)
         merchant.status = "active"
         db.commit()
     finally:
@@ -243,7 +241,7 @@ def test_qrcode_app_ownership_filtering_and_audit(management, data, monkeypatch)
         )
         db.add(other_user)
         db.flush()
-        other_merchant, _ = create_merchant(
+        other_merchant = create_merchant(
             db, name="其他二维码商户", owner_user_id=other_user.id
         )
         other_merchant.status = "active"

@@ -28,7 +28,6 @@ from app.models import (
     ChannelAccount,
     Merchant,
     MerchantApp,
-    MerchantMember,
     NotificationAttempt,
     NotificationJob,
     Payment,
@@ -196,7 +195,7 @@ def test_portal_platform_entry_requires_marker_and_handoffs_to_separate_admin(ad
     me = entry_login.json()
     assert me["platform_admin_entry"] is True
     assert me["is_platform"] is False
-    assert not any(item.startswith("platform:") for item in me["permissions"])
+    assert "permissions" not in me
     assert me["active_scope"]["type"] != "platform"
     assert merchant_client.get("/api/console/merchants").json()["items"] == []
     assert merchant_client.get("/api/console/audit").status_code == 403
@@ -381,11 +380,10 @@ def test_admin_merchant_users_listing_and_status(admin_client, merchant_client, 
     items = listing.json()["data"]["items"]
     owner = next(item for item in items if item["email"] == "owner@split.test")
     assert owner["status"] == "active"
-    assert owner["membership_count"] == 1
-    assert owner["memberships"][0]["merchant_id"] == env["merchant_id"]
-    assert owner["memberships"][0]["merchant_name"] == "拆分测试商户"
-    assert owner["memberships"][0]["role"] == "owner"
-    # 仅有平台入口标记、没有商户成员关系的账号不属于商户用户。
+    assert owner["merchant_count"] == 1
+    assert owner["merchants"][0]["merchant_id"] == env["merchant_id"]
+    assert owner["merchants"][0]["merchant_name"] == "拆分测试商户"
+    # 仅有平台入口标记、没有商户归属的账号不属于商户用户。
     assert all(item["email"] != env["marker_email"] for item in items)
 
     by_keyword = admin_client.get(
@@ -395,18 +393,6 @@ def test_admin_merchant_users_listing_and_status(admin_client, merchant_client, 
     )
     assert by_keyword.status_code == 200, by_keyword.text
     assert [item["email"] for item in by_keyword.json()["data"]["items"]] == ["owner@split.test"]
-    by_role = admin_client.get(
-        "/api/v1/payment-admin/merchant-users",
-        headers=headers,
-        params={"role": "finance"},
-    )
-    assert by_role.status_code == 200
-    assert all(
-        membership["role"] == "finance"
-        for item in by_role.json()["data"]["items"]
-        for membership in item["memberships"]
-    )
-
     login = merchant_client.post(
         "/api/auth/login", json={"email": "owner@split.test", "password": "Owner@123456"}
     )
@@ -432,7 +418,7 @@ def test_admin_merchant_users_listing_and_status(admin_client, merchant_client, 
     )
     assert disabled.status_code == 200, disabled.text
     assert disabled.json()["data"]["status"] == "disabled"
-    assert disabled.json()["data"]["membership_count"] == 1
+    assert disabled.json()["data"]["merchant_count"] == 1
 
     blocked_login = merchant_client.post(
         "/api/auth/login", json={"email": "owner@split.test", "password": "Owner@123456"}
@@ -522,7 +508,7 @@ def test_admin_merchant_password_modify_reset_and_sessions(admin_client, merchan
     headers = _admin_login(admin_client)
     with SessionLocal() as db:
         owner, merchant = _new_owner_and_merchant(db, "密码修改")
-        _, second_membership = create_merchant(
+        second_merchant = create_merchant(
             db,
             name=f"密码修改二号-{uuid.uuid4().hex[:8]}",
             owner_user_id=owner.id,
@@ -531,7 +517,7 @@ def test_admin_merchant_password_modify_reset_and_sessions(admin_client, merchan
         owner_id = owner.id
         owner_email = owner.email
         original_hash = owner.password_hash
-        membership_ids = [merchant.id, second_membership.merchant_id]
+        owned_merchant_ids = [merchant.id, second_merchant.id]
 
     base = f"/api/v1/payment-admin/merchant-users/{owner_id}"
     old_password = "Owner@123456"
@@ -598,12 +584,12 @@ def test_admin_merchant_password_modify_reset_and_sessions(admin_client, merchan
         assert user.status == "active"
         assert verify_business_password(chosen_password, user.password_hash)
         assert not verify_business_password(old_password, user.password_hash)
-        membership_rows = list(
+        owned_merchant_rows = list(
             db.scalars(
-                select(MerchantMember).where(MerchantMember.user_id == owner_id)
+                select(Merchant).where(Merchant.owner_user_id == owner_id)
             )
         )
-        assert sorted(row.merchant_id for row in membership_rows) == sorted(membership_ids)
+        assert sorted(row.id for row in owned_merchant_rows) == sorted(owned_merchant_ids)
         session_rows = list(
             db.scalars(select(BrowserSession).where(BrowserSession.user_id == owner_id))
         )
@@ -1108,7 +1094,7 @@ def _new_owner_and_merchant(db, label: str):
     )
     db.add(owner)
     db.flush()
-    merchant, _ = create_merchant(db, name=f"{label}-{suffix}", owner_user_id=owner.id)
+    merchant = create_merchant(db, name=f"{label}-{suffix}", owner_user_id=owner.id)
     return owner, merchant
 
 

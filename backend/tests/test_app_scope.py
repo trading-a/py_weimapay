@@ -10,7 +10,6 @@ from app.models import (
     AppPublication,
     AppPushLog,
     MerchantApp,
-    MerchantMember,
     Payment,
     Refund,
     User,
@@ -74,19 +73,6 @@ def _second_app(db, merchant_id: int) -> MerchantApp:
     return app
 
 
-def _finance_user(db, merchant_id: int) -> None:
-    user = User(
-        email="finance-scope@test.local",
-        password_hash=hash_password("Finance@123456"),
-        display_name="财务",
-        status="active",
-    )
-    db.add(user)
-    db.flush()
-    db.add(MerchantMember(user_id=user.id, merchant_id=merchant_id, role="finance"))
-    db.commit()
-
-
 def test_merchant_app_scope_filters_all_operating_views(management, data, monkeypatch):
     db = SessionLocal()
     try:
@@ -138,7 +124,7 @@ def test_merchant_app_scope_filters_all_operating_views(management, data, monkey
         )
         db.add(other)
         db.flush()
-        merchant, _ = create_merchant(db, name="另一经营商户", owner_user_id=other.id)
+        merchant = create_merchant(db, name="另一经营商户", owner_user_id=other.id)
         merchant.status = "active"
         other_app, _ = create_app(
             db,
@@ -226,13 +212,23 @@ def test_merchant_app_scope_filters_all_operating_views(management, data, monkey
     ).status_code == 404
 
     with SessionLocal() as db:
-        _finance_user(db, data["merchant_id"])
-    with TestClient(management_app, base_url="http://127.0.0.1:8000") as finance_client:
-        login(finance_client, "finance-scope@test.local", "Finance@123456")
-        assert finance_client.get("/api/console/app-options").status_code == 200
-        assert finance_client.get("/api/console/apps").status_code == 403
-        response = finance_client.get(
-            "/api/console/payments", params={"app_public_id": app2_public}
+        outsider = User(
+            email="outsider-scope@test.local",
+            password_hash=hash_password("Finance@123456"),
+            display_name="无商户账号",
+            status="active",
         )
-        assert response.status_code == 200
-        assert response.json()["total"] == 1
+        db.add(outsider)
+        db.commit()
+    with TestClient(management_app, base_url="http://127.0.0.1:8000") as outsider_client:
+        outsider_me = login(outsider_client, "outsider-scope@test.local", "Finance@123456")
+        assert outsider_client.get("/api/console/apps").status_code == 403
+        assert outsider_client.get(
+            "/api/console/payments", params={"app_public_id": app2_public}
+        ).status_code == 403
+        switch = outsider_client.post(
+            "/api/auth/switch-scope",
+            json={"type": "merchant", "merchant_id": data["merchant_id"]},
+            headers={"X-CSRF-Token": outsider_me["csrf_token"]},
+        )
+        assert switch.status_code == 403

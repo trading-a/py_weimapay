@@ -18,8 +18,8 @@ const emailChanged = computed(
   () => profile.email.trim().toLowerCase() !== (auth.me?.user.email || '').toLowerCase(),
 )
 const initial = computed(() => (profile.display_name || auth.displayName || 'U').slice(0, 1))
-const roleLabel = computed(() => {
-  if (auth.me?.active_scope.merchant?.role_label) return auth.me.active_scope.merchant.role_label
+const accountLabel = computed(() => {
+  if (auth.me?.active_scope.type === 'merchant') return '商户归属账号'
   if (auth.me?.platform_admin_entry) return '平台管理入口'
   return '个人账号'
 })
@@ -128,7 +128,7 @@ onMounted(fillProfile)
     <div class="account-grid">
       <div class="account-main">
         <section class="console-card">
-          <div class="console-card__head"><div><h3>个人资料</h3><p>姓名用于商户控制台和成员列表展示</p></div></div>
+          <div class="console-card__head"><div><h3>个人资料</h3><p>姓名用于商户控制台展示</p></div></div>
           <form class="console-form-grid" @submit.prevent="saveProfile">
             <div class="console-form-item">
               <label>姓名 / 昵称 *</label>
@@ -206,8 +206,8 @@ onMounted(fillProfile)
           <div class="console-detail-list">
             <div><span>注册时间</span><b>{{ fullDt(me.user.created_at) }}</b></div>
             <div><span>最近登录</span><b>{{ fullDt(me.user.last_login_at) }}</b></div>
-            <div><span>所属商户</span><b>{{ me.memberships.length }} 家</b></div>
-            <div><span>当前身份</span><b>{{ roleLabel }}</b></div>
+            <div><span>拥有商户</span><b>{{ me.merchants.length }} 家</b></div>
+            <div><span>账号类型</span><b>{{ accountLabel }}</b></div>
           </div>
           <p v-if="me.platform_admin_entry" class="account-note">此账号同时用于进入独立平台运营后台；登录邮箱需要与平台员工账号一致，因此不能在此修改。</p>
         </section>
@@ -216,7 +216,7 @@ onMounted(fillProfile)
           type="info"
           :closable="false"
           show-icon
-          title="商户名称、联系人等属于商户资料，由有权限的成员在“商户设置”中修改；这里只修改你个人的姓名、登录邮箱和密码。"
+          title="商户名称、联系人等属于商户资料，由商户归属账号在“商户设置”中修改；这里只修改你个人的姓名、登录邮箱和密码。"
         />
       </aside>
     </div>

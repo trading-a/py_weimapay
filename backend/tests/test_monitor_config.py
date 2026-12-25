@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.management.main import app as management_app
-from app.models import AuditLog, MerchantApp, MerchantMember, User
+from app.models import AuditLog, MerchantApp, User
 from app.services.auth import hash_password
 from app.services.control import create_merchant
 from conftest import login
@@ -69,27 +69,25 @@ def test_monitor_config_qr_contains_exact_config_string(management, data, monkey
     assert _qr_text(body["qr_data_url"]) == body["config_string"]
 
 
-def test_monitor_config_is_scoped_and_requires_manage_permission(management, data, monkeypatch):
+def test_monitor_config_is_scoped_and_requires_merchant_ownership(management, data, monkeypatch):
     monkeypatch.setattr(get_settings(), "gateway_public_url", "http://192.0.2.10:8001")
     login(management, data["merchant_email"], data["merchant_password"])
 
     db = SessionLocal()
     try:
-        viewer = User(
-            email="viewer-config@test.local",
+        outsider = User(
+            email="outsider-config@test.local",
             password_hash=hash_password("Viewer@123456"),
-            display_name="只读成员",
+            display_name="无商户账号",
             status="active",
         )
-        db.add(viewer)
-        db.flush()
-        db.add(MerchantMember(user_id=viewer.id, merchant_id=data["merchant_id"], role="viewer"))
+        db.add(outsider)
         db.commit()
     finally:
         db.close()
-    with TestClient(management_app, base_url="http://127.0.0.1:8000") as viewer_client:
-        login(viewer_client, "viewer-config@test.local", "Viewer@123456")
-        denied = viewer_client.get(f"/api/console/apps/{data['app_id']}/monitor-config")
+    with TestClient(management_app, base_url="http://127.0.0.1:8000") as outsider_client:
+        login(outsider_client, "outsider-config@test.local", "Viewer@123456")
+        denied = outsider_client.get(f"/api/console/apps/{data['app_id']}/monitor-config")
         assert denied.status_code == 403
 
     db = SessionLocal()
@@ -102,7 +100,7 @@ def test_monitor_config_is_scoped_and_requires_manage_permission(management, dat
         )
         db.add(other)
         db.flush()
-        merchant, _ = create_merchant(db, name="其他配置商户", owner_user_id=other.id)
+        merchant = create_merchant(db, name="其他配置商户", owner_user_id=other.id)
         merchant.status = "active"
         db.commit()
     finally:

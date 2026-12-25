@@ -26,24 +26,19 @@ from app.models import (
     ChannelAccount,
     Merchant,
     MerchantApp,
-    MerchantMember,
     NotificationAttempt,
     NotificationJob,
     Payment,
     PaymentAttempt,
     Refund,
-    User,
 )
 from app.services.app_scope import resolve_app_filter, resolve_app_scope
 from app.services.auth import AuthContext, add_audit
 from app.services.control import (
-    add_merchant_member,
-    change_member_role,
     create_app,
     create_merchant,
     ensure_first_app,
     get_merchant,
-    list_merchant_members,
     publish_app,
     republish_all,
     republish_merchant,
@@ -62,7 +57,6 @@ from app.services.payments import (
     serialize_payment,
     serialize_refund,
 )
-from app.services.permissions import MERCHANT_ROLE_LABELS, MERCHANT_ROLE_PERMISSIONS
 from app.services.reports import overview, statistics as build_statistics
 from app.services.system_configs import require_app_creation, require_merchant_registration
 
@@ -218,12 +212,12 @@ def summary(
         ]
         return data
     if ctx.merchant_id is not None:
-        require_active_merchant(ctx, "merchant:stats:read")
+        require_active_merchant(ctx)
         app = resolve_app_scope(db, app_public_id, merchant_id=ctx.merchant_id)
         data = overview(db, ctx.merchant_id, 14, app_id=app.id if app else None)
         data["recent_payments"] = [_enrich_payment(db, p) for p in data["recent_payments"]]
         data["scope"] = {"type": "merchant", "merchant_id": ctx.merchant_id}
-        data["merchant"] = serialize_merchant(ctx.merchant, role=ctx.membership.role)
+        data["merchant"] = serialize_merchant(ctx.merchant)
         return data
     return {"scope": {"type": "patron"}, "needs_merchant": True}
 
@@ -240,7 +234,7 @@ def stats(
         merchant_id = None
         app = resolve_app_scope(db, app_public_id)
     else:
-        merchant_id = require_active_merchant(ctx, "merchant:stats:read")
+        merchant_id = require_active_merchant(ctx)
         app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
     data = overview(db, merchant_id, days, app_id=app.id if app else None)
     data["recent_payments"] = [_enrich_payment(db, p) for p in data["recent_payments"]]
@@ -262,7 +256,7 @@ def statistics_view(
         if target_merchant_id is not None and db.get(Merchant, target_merchant_id) is None:
             raise not_found("商户不存在")
     else:
-        target_merchant_id = require_active_merchant(ctx, "merchant:stats:read")
+        target_merchant_id = require_active_merchant(ctx)
     app = resolve_app_scope(db, app_public_id, merchant_id=target_merchant_id)
     return build_statistics(
         db,
@@ -285,21 +279,13 @@ def list_merchants(
         if status:
             stmt = stmt.where(Merchant.status == status)
         return {"items": [serialize_merchant(m) for m in db.scalars(stmt)]}
-    if ctx.merchant_id and ctx.membership and ctx.merchant:
-        rows = list(
-            db.execute(
-                select(Merchant, MerchantMember.role)
-                .join(MerchantMember, MerchantMember.merchant_id == Merchant.id)
-                .where(MerchantMember.user_id == ctx.user.id)
-                .order_by(Merchant.id)
-            ).all()
+    if ctx.merchant_id and ctx.merchant:
+        rows = db.scalars(
+            select(Merchant)
+            .where(Merchant.owner_user_id == ctx.user.id)
+            .order_by(Merchant.id)
         )
-        return {
-            "items": [
-                serialize_merchant(m, role=role)
-                for m, role in rows
-            ]
-        }
+        return {"items": [serialize_merchant(m) for m in rows]}
     return {"items": []}
 
 
@@ -312,7 +298,7 @@ def new_merchant(
     if ctx.user.platform_role:
         raise forbidden("平台管理员账号仅用于平台管理入口，商户工作台请使用独立的商户账号")
     require_merchant_registration(db)
-    merchant, membership = create_merchant(
+    merchant = create_merchant(
         db,
         name=payload.get("name") or "",
         owner_user_id=ctx.user.id,
@@ -334,7 +320,7 @@ def new_merchant(
         target_id=merchant.public_id,
     )
     db.commit()
-    return {"merchant": serialize_merchant(merchant, role=membership.role)}
+    return {"merchant": serialize_merchant(merchant)}
 
 
 @router.patch("/merchants/{merchant_id}")
@@ -344,7 +330,7 @@ def edit_merchant(
     ctx: AuthContext = Depends(csrf_auth),
     db: Session = Depends(get_db),
 ):
-    require_active_merchant(ctx, "merchant:settings:manage")
+    require_active_merchant(ctx)
     if merchant_id != ctx.merchant_id:
         raise not_found("商户不存在")
     merchant = get_merchant(db, merchant_id)
@@ -358,7 +344,7 @@ def edit_merchant(
         target_id=merchant.public_id,
     )
     db.commit()
-    return {"merchant": serialize_merchant(merchant, role=ctx.membership.role)}
+    return {"merchant": serialize_merchant(merchant)}
 
 
 @router.post("/merchants/{merchant_id}/approve")
@@ -438,78 +424,6 @@ def suspend_merchant(
     return {"merchant": serialize_merchant(merchant)}
 
 
-@router.get("/merchants/{merchant_id}/members")
-def members(
-    merchant_id: int,
-    ctx: AuthContext = Depends(get_auth),
-    db: Session = Depends(get_db),
-):
-    require_active_merchant(ctx, "merchant:members:read")
-    if merchant_id != ctx.merchant_id:
-        raise not_found("商户不存在")
-    return {"items": list_merchant_members(db, merchant_id)}
-
-
-@router.post("/merchants/{merchant_id}/members")
-def invite_member(
-    merchant_id: int,
-    payload: dict,
-    ctx: AuthContext = Depends(csrf_auth),
-    db: Session = Depends(get_db),
-):
-    require_active_merchant(ctx, "merchant:members:manage")
-    if merchant_id != ctx.merchant_id:
-        raise not_found("商户不存在")
-    member = add_merchant_member(
-        db,
-        merchant_id,
-        str(payload.get("email") or ""),
-        str(payload.get("role") or "viewer"),
-    )
-    add_audit(
-        db,
-        action="member.add",
-        actor_user_id=ctx.user.id,
-        merchant_id=merchant_id,
-        target_type="member",
-        target_id=str(member.id),
-        detail=str(payload.get("role") or "viewer"),
-    )
-    db.commit()
-    return {"ok": True}
-
-
-@router.patch("/merchants/{merchant_id}/members/{member_id}")
-def edit_member(
-    merchant_id: int,
-    member_id: int,
-    payload: dict,
-    ctx: AuthContext = Depends(csrf_auth),
-    db: Session = Depends(get_db),
-):
-    require_active_merchant(ctx, "merchant:members:manage")
-    if merchant_id != ctx.merchant_id:
-        raise not_found("成员不存在")
-    member = db.get(MerchantMember, member_id)
-    if member is None or member.merchant_id != merchant_id:
-        raise not_found("成员不存在")
-    role = str(payload.get("role") or "")
-    if role not in MERCHANT_ROLE_PERMISSIONS:
-        raise bad_request("成员角色不正确")
-    change_member_role(db, member, role)
-    add_audit(
-        db,
-        action="member.role_change",
-        actor_user_id=ctx.user.id,
-        merchant_id=merchant_id,
-        target_type="member",
-        target_id=str(member.id),
-        detail=role,
-    )
-    db.commit()
-    return {"ok": True}
-
-
 @router.get("/apps")
 def apps(
     merchant_id: int | None = None,
@@ -522,7 +436,7 @@ def apps(
         if merchant_id:
             stmt = stmt.where(MerchantApp.merchant_id == merchant_id)
     elif ctx.merchant_id is not None:
-        require_active_merchant(ctx, "merchant:apps:read")
+        require_active_merchant(ctx)
         stmt = (
             select(MerchantApp)
             .where(MerchantApp.merchant_id == ctx.merchant_id)
@@ -539,8 +453,8 @@ def app_options(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    """Lightweight picker data; finance members do not need app management access."""
-    merchant_id = require_active_merchant(ctx, "merchant:stats:read")
+    """Lightweight picker data for app scope selectors."""
+    merchant_id = require_active_merchant(ctx)
     rows = db.scalars(
         select(MerchantApp)
         .where(MerchantApp.merchant_id == merchant_id)
@@ -560,7 +474,7 @@ def new_app(
     ctx: AuthContext = Depends(csrf_auth),
     db: Session = Depends(get_db),
 ):
-    merchant_id = require_active_merchant(ctx, "merchant:apps:manage")
+    merchant_id = require_active_merchant(ctx)
     require_app_creation(db)
     app, secrets = create_app(db, merchant_id, payload)
     add_audit(
@@ -577,8 +491,8 @@ def new_app(
     return {"app": serialize_app(db, app), "secrets": secrets}
 
 
-def _merchant_app(db: Session, ctx: AuthContext, app_id: int, permission: str) -> MerchantApp:
-    merchant_id = require_active_merchant(ctx, permission)
+def _merchant_app(db: Session, ctx: AuthContext, app_id: int) -> MerchantApp:
+    merchant_id = require_active_merchant(ctx)
     app = db.get(MerchantApp, app_id)
     if app is None or app.merchant_id != merchant_id:
         raise not_found("应用不存在")
@@ -592,7 +506,7 @@ def edit_app(
     ctx: AuthContext = Depends(csrf_auth),
     db: Session = Depends(get_db),
 ):
-    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
+    app = _merchant_app(db, ctx, app_id)
     app, secrets = update_app(db, app, payload)
     add_audit(
         db,
@@ -614,7 +528,7 @@ def app_monitor_config(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
+    app = _merchant_app(db, ctx, app_id)
     config = build_monitor_config(app)
     add_audit(
         db,
@@ -643,7 +557,7 @@ def app_credentials(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
+    app = _merchant_app(db, ctx, app_id)
     key = decrypt_secret(app.key_enc) if app.key_enc else ""
     add_audit(
         db,
@@ -669,7 +583,7 @@ def rotate_app_secret(
     ctx: AuthContext = Depends(csrf_auth),
     db: Session = Depends(get_db),
 ):
-    app = _merchant_app(db, ctx, app_id, "merchant:apps:manage")
+    app = _merchant_app(db, ctx, app_id)
     secret = rotate_secret(db, app)
     add_audit(
         db,
@@ -792,9 +706,7 @@ def payments(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    require_scope_permission(
-        ctx, platform="platform:payments:read", merchant="merchant:payments:read"
-    )
+    require_scope_permission(ctx, platform="platform:payments:read")
     app = resolve_app_scope(
         db,
         app_public_id,
@@ -848,9 +760,7 @@ def payment_detail(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    require_scope_permission(
-        ctx, platform="platform:payments:read", merchant="merchant:payments:read"
-    )
+    require_scope_permission(ctx, platform="platform:payments:read")
     payment = _scoped_payment(db, ctx, payment_id)
     attempts = list(
         db.scalars(
@@ -884,13 +794,8 @@ def payment_detail(
     data["notifications"] = [
         _job_view(j, payment, job_apps.get(j.app_id)) for j in jobs
     ]
-    data["can_refund"] = (
-        payment.status == "succeeded"
-        and (
-            "platform:refunds:create" in ctx.permissions
-            if ctx.is_platform
-            else "merchant:refunds:create" in ctx.permissions
-        )
+    data["can_refund"] = payment.status == "succeeded" and (
+        "platform:refunds:create" in ctx.permissions if ctx.is_platform else True
     )
     return {"payment": data}
 
@@ -904,9 +809,7 @@ def refunds(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    require_scope_permission(
-        ctx, platform="platform:refunds:read", merchant="merchant:refunds:read"
-    )
+    require_scope_permission(ctx, platform="platform:refunds:read")
     app = resolve_app_scope(
         db,
         app_public_id,
@@ -943,9 +846,7 @@ def refund_payment(
     ctx: AuthContext = Depends(csrf_auth),
     db: Session = Depends(get_db),
 ):
-    require_scope_permission(
-        ctx, platform="platform:refunds:create", merchant="merchant:refunds:create"
-    )
+    require_scope_permission(ctx, platform="platform:refunds:create")
     payment = _scoped_payment(db, ctx, payment_id)
     amount = payload.get("amount")
     if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
@@ -981,9 +882,7 @@ def notifications(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    require_scope_permission(
-        ctx, platform="platform:notifications:read", merchant="merchant:notifications:read"
-    )
+    require_scope_permission(ctx, platform="platform:notifications:read")
     app = resolve_app_scope(
         db,
         app_public_id,
@@ -1031,9 +930,7 @@ def resend(
     ctx: AuthContext = Depends(csrf_auth),
     db: Session = Depends(get_db),
 ):
-    require_scope_permission(
-        ctx, platform="platform:notifications:resend", merchant="merchant:notifications:resend"
-    )
+    require_scope_permission(ctx, platform="platform:notifications:resend")
     job = db.get(NotificationJob, job_id)
     if job is None or (not ctx.is_platform and job.merchant_id != ctx.merchant_id):
         raise not_found("通知任务不存在")
@@ -1062,7 +959,7 @@ def app_push_events(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    merchant_id = require_active_merchant(ctx)
     app = resolve_app_filter(
         db, app_public_id, app_id, merchant_id=merchant_id
     )
@@ -1109,7 +1006,7 @@ def app_push_summary(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    merchant_id = require_active_merchant(ctx)
     app = resolve_app_filter(
         db, app_public_id, app_id, merchant_id=merchant_id
     )
@@ -1146,7 +1043,7 @@ def app_push_detail(
     ctx: AuthContext = Depends(get_auth),
     db: Session = Depends(get_db),
 ):
-    merchant_id = require_active_merchant(ctx, "merchant:notifications:read")
+    merchant_id = require_active_merchant(ctx)
     log = db.get(AppPushLog, log_id)
     if log is None or log.merchant_id != merchant_id:
         raise not_found("appPush 记录不存在")

@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.management.main import app as management_app
-from app.models import AuditLog, MerchantMember, User
+from app.models import AuditLog, User
 from app.services.auth import hash_password
 from app.services.control import create_merchant
 from conftest import sign_params, login
@@ -33,22 +33,20 @@ def test_credentials_can_be_viewed_any_time_with_audit(management, data):
     assert me["csrf_token"]
 
 
-def test_credentials_are_scoped_and_require_app_manage_permission(management, data):
+def test_credentials_are_scoped_and_require_merchant_ownership(management, data):
     login(management, data["merchant_email"], data["merchant_password"])
     with SessionLocal() as db:
-        viewer = User(
-            email="viewer-credentials@test.local",
+        outsider = User(
+            email="outsider-credentials@test.local",
             password_hash=hash_password("Viewer@123456"),
-            display_name="只读成员",
+            display_name="无商户账号",
             status="active",
         )
-        db.add(viewer)
-        db.flush()
-        db.add(MerchantMember(user_id=viewer.id, merchant_id=data["merchant_id"], role="viewer"))
+        db.add(outsider)
         db.commit()
-    with TestClient(management_app, base_url="http://127.0.0.1:8000") as viewer_client:
-        login(viewer_client, "viewer-credentials@test.local", "Viewer@123456")
-        assert viewer_client.get(
+    with TestClient(management_app, base_url="http://127.0.0.1:8000") as outsider_client:
+        login(outsider_client, "outsider-credentials@test.local", "Viewer@123456")
+        assert outsider_client.get(
             f"/api/console/apps/{data['app_id']}/credentials"
         ).status_code == 403
 
@@ -61,7 +59,7 @@ def test_credentials_are_scoped_and_require_app_manage_permission(management, da
         )
         db.add(other)
         db.flush()
-        merchant, _ = create_merchant(db, name="其他凭据商户", owner_user_id=other.id)
+        merchant = create_merchant(db, name="其他凭据商户", owner_user_id=other.id)
         merchant.status = "active"
         db.commit()
     with TestClient(management_app, base_url="http://127.0.0.1:8000") as other_client:

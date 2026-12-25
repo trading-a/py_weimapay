@@ -49,7 +49,7 @@ from app.core.db import SessionLocal as BusinessSession
 from app.core.db import engine as business_engine
 from app.core.timeutil import now_utc
 from app.management.main import app as merchant_app
-from app.models import ChannelAccount, Merchant, MerchantMember, User, create_all_models
+from app.models import ChannelAccount, Merchant, User, create_all_models
 from app.services.auth import hash_password
 
 
@@ -86,10 +86,10 @@ def env():
         pending = Merchant(
             public_id="mch_split_pending", name="拆分测试商户", contact_name="商户",
             contact_email="owner@split.test", status="pending", approved_at=None,
+            owner_user_id=merchant_owner.id,
         )
         db.add(pending)
         db.flush()
-        db.add(MerchantMember(user_id=merchant_owner.id, merchant_id=pending.id, role="owner"))
         db.commit()
     return {"merchant_id": pending.id, "marker_email": "admin@weimapay.local"}
 

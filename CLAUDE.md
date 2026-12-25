@@ -85,7 +85,7 @@ cd .\platform_admin\frontend; npm run typecheck; npm run build   # build 会先�
 
 `backend/app/models/__init__.py` 中的两个 SQLAlchemy 元数据基类在同一个业务库中管理两类表：
 
-- `ctl_*`（`ControlBase`）：账号、会话、成员关系、商户、应用、已发布配置、渠道、审计、会话、二维码资产、系统参数。归管理端/平台后台所有。由 `backend/alembic-control.ini`（`migrations/control`，版本表 `ctl_alembic_version`）迁移。
+- `ctl_*`（`ControlBase`）：账号、会话、商户（`owner_user_id` 为唯一归属用户）、应用、已发布配置、渠道、审计、会话、二维码资产、系统参数。归管理端/平台后台所有。由 `backend/alembic-control.ini`（`migrations/control`，版本表 `ctl_alembic_version`）迁移。
 - `pay_*`（`GatewayBase`）：支付单、渠道尝试、退款、渠道事件、通知任务/投递记录、AppPush 日志。归网关所有。由 `backend/alembic-gateway.ini`（`migrations/gateway`，版本表 `gw_alembic_version`）迁移。
 
 由此带来的规则：
@@ -110,7 +110,7 @@ cd .\platform_admin\frontend; npm run typecheck; npm run build   # build 会先�
 
 ### 认证、权限与 SSO
 
-- 商户端（`backend/app/management`）：服务端会话存于 `ctl_sessions`，HttpOnly Cookie，每个会话有独立 CSRF token，写操作通过 `X-CSRF-Token` 校验；bcrypt 密码；商户 RBAC 权限码（如 `merchant:apps:manage`、`merchant:payments:read`，见 `app/services/permissions.py`）。所有查询按当前商户隔离。商户端绝不授予平台权限。
+- 商户端（`backend/app/management`）：服务端会话存于 `ctl_sessions`，HttpOnly Cookie，每个会话有独立 CSRF token，写操作通过 `X-CSRF-Token` 校验；bcrypt 密码。一个账号可拥有多个商户，每个商户只有 `owner_user_id` 一个归属用户；处于自己拥有的商户时即拥有该商户全部功能，不再有商户角色或权限码。所有查询按当前商户隔离。商户端绝不授予平台权限。
 - 平台后台（`platform_admin/backend`）：`admin_framework/` 提供员工登录、JWT、RBAC、菜单、操作日志。业务接口在 `business_api/router.py`（前缀 `/api/v1/payment-admin`）、`system_configs.py` 和 `handoff.py`，按 `payment:*`、`system:config:*` 权限码鉴权，权限码定义在 `scripts/seed_payment_menus.py`。
 - 门户 → 平台后台入口使用 60 秒 HMAC 短时凭据（`WM_PLATFORM_HANDOFF_SECRET`），在 `/sso` 换取平台后台 JWT；`sub` 必须匹配平台员工用户名。
 - 系统开关存于 `ctl_system_configs`（`app/services/system_configs.py`，由平台后台增删改查）。内置 `merchant.registration.enabled` 和 `app.creation.enabled` 实时读取、无缓存；内置参数不可删除或修改参数键/类型。
@@ -118,7 +118,7 @@ cd .\platform_admin\frontend; npm run typecheck; npm run build   # build 会先�
 
 ### 前端结构
 
-- `frontend/`（商户端）：Vue 3 + TS + Element Plus + Pinia，构建到 `frontend/dist`，由管理进程在 8000 同端口托管。开发服务 5173 将 `/api` 和 `/download/` 代理到 8000。路由 meta 声明所需商户权限（`meta.merchant`）和 `meta.appScope`；页面可用 `AppScopePicker`，并通过 `stores/appScope.ts` 在各页保留选中的 `?app=<应用公开ID>`。
+- `frontend/`（商户端）：Vue 3 + TS + Element Plus + Pinia，构建到 `frontend/dist`，由管理进程在 8000 同端口托管。开发服务 5173 将 `/api` 和 `/download/` 代理到 8000。路由 meta 只声明 `meta.appScope`；页面可用 `AppScopePicker`，并通过 `stores/appScope.ts` 在各页保留选中的 `?app=<应用公开ID>`。
 - `platform_admin/frontend/`：独立的员工前端，构建到自己的 `dist`，由 8100 托管；开发服务 5174 将 `/api` 代理到 8100。`src/views/payment/*` 是支付运营页面；`src/views/sso/index.vue` 处理 handoff。
 - 两个前端都由 `app/core/frontend_host.py`（`mount_spa_frontend`）托管；`start` 不会自动构建，改完前端必须重新 build。
 

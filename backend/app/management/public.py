@@ -18,7 +18,7 @@ from app.core.db import get_db
 from app.core.errors import bad_request, forbidden
 from app.core.timeutil import now_utc
 from app.management.deps import csrf_auth, get_auth
-from app.models import BrowserSession, ChannelAccount, MerchantMember
+from app.models import BrowserSession, ChannelAccount, Merchant
 from app.services.auth import (
     SESSION_COOKIE,
     AuthContext,
@@ -119,7 +119,7 @@ def register(payload: dict, request: Request, db: Session = Depends(get_db)):
     user = register_user(db, email, password, display_name)
     created_merchant = None
     if merchant_name:
-        created_merchant, membership = create_merchant(
+        created_merchant = create_merchant(
             db,
             name=merchant_name,
             owner_user_id=user.id,
@@ -234,13 +234,13 @@ def switch_scope(
             merchant_id = int(merchant_id)
         except (TypeError, ValueError) as exc:
             raise bad_request("请选择商户") from exc
-        membership = db.scalar(
-            select(MerchantMember).where(
-                MerchantMember.user_id == ctx.user.id,
-                MerchantMember.merchant_id == merchant_id,
+        merchant = db.scalar(
+            select(Merchant).where(
+                Merchant.id == merchant_id,
+                Merchant.owner_user_id == ctx.user.id,
             )
         )
-        if membership is None:
+        if merchant is None:
             raise forbidden()
         session.active_scope_type = "merchant"
         session.active_merchant_id = merchant_id

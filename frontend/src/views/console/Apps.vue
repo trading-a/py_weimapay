@@ -34,7 +34,6 @@ const credentialsError = ref('')
 const credentialsRotating = ref('')
 const credentials = ref<any>(null)
 const credentialsApp = ref<any>(null)
-const canManage = computed(() => auth.can('merchant:apps:manage'))
 const allowAppCreation = computed(() => auth.me?.features?.allow_app_creation !== false)
 const { page, pageSize, total, items, resetPage } = useClientPagination(allItems)
 let requestSeq = 0
@@ -247,7 +246,7 @@ onMounted(() => { void load() })
     >
       <template #actions>
         <el-button @click="openExternal('/docs/api')">接口文档</el-button>
-        <el-button v-if="canManage" type="primary" @click="openCreate">＋ 新增应用</el-button>
+        <el-button type="primary" @click="openCreate">＋ 新增应用</el-button>
       </template>
     </ConsolePageHeader>
 
@@ -262,7 +261,7 @@ onMounted(() => { void load() })
 
     <el-alert class="console-alert" type="info" :closable="false" show-icon>
       <template #title>
-        <strong>接入说明：</strong>请查看 <a href="/docs/api" target="_blank" rel="noopener">接口文档</a>，监控端文件在 <a href="/downloads" target="_blank" rel="noopener">工具下载</a>中。应用密钥可在具备管理权限时通过“密钥管理”随时查看和轮换，每次操作都会留下记录。
+        <strong>接入说明：</strong>请查看 <a href="/docs/api" target="_blank" rel="noopener">接口文档</a>，监控端文件在 <a href="/downloads" target="_blank" rel="noopener">工具下载</a>中。应用密钥可通过“密钥管理”随时查看和轮换，每次操作都会留下记录。
       </template>
     </el-alert>
 
@@ -310,11 +309,10 @@ onMounted(() => { void load() })
         </el-table-column>
         <el-table-column label="操作" width="300" fixed="right" align="center" class-name="console-table-actions">
           <template #default="{ row }">
-            <el-button v-if="auth.can('merchant:payments:read')" link type="primary" @click="viewBusiness(row)">查看业务</el-button>
-            <el-button v-if="canManage" link type="primary" @click="openEdit(row)">配置</el-button>
-            <el-button v-if="canManage" link type="primary" @click="openCredentials(row)">密钥管理</el-button>
+            <el-button link type="primary" @click="viewBusiness(row)">查看业务</el-button>
+            <el-button link type="primary" @click="openEdit(row)">配置</el-button>
+            <el-button link type="primary" @click="openCredentials(row)">密钥管理</el-button>
             <el-button
-              v-if="canManage"
               link
               type="primary"
               :disabled="!row.key_set"
@@ -447,7 +445,7 @@ onMounted(() => { void load() })
           </div>
         </template>
         <div v-else-if="!credentialsLoading && credentials" class="apps-credentials-panel">
-          <el-alert class="console-alert" type="info" :closable="false" show-icon title="应用配置可在“配置”中查看和修改；这里展示当前生效的接入信息。查看和轮换都需要应用管理权限，每次操作都会留下记录。" />
+          <el-alert class="console-alert" type="info" :closable="false" show-icon title="应用配置可在“配置”中查看和修改；这里展示当前生效的接入信息。查看和轮换都会留下记录。" />
           <section class="apps-credentials-block">
             <div class="apps-credentials-block-head">
               <div><b>接口接入</b><small>请求签名、回调与监控端配置</small></div>

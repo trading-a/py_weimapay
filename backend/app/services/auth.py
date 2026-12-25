@@ -14,8 +14,7 @@ from app.core.config import get_settings
 from app.core.crypto import hash_token, new_token
 from app.core.errors import AppError, bad_request, conflict, forbidden, unauthorized
 from app.core.timeutil import now_utc
-from app.models import AuditLog, BrowserSession, Merchant, MerchantMember, User
-from app.services.permissions import permissions_for
+from app.models import AuditLog, BrowserSession, Merchant, User
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SESSION_COOKIE = "wm_session"
@@ -97,16 +96,6 @@ def authenticate_user(db: Session, email: str, password: str) -> User:
     if user.status != "active":
         raise forbidden("账号已被停用")
     return user
-
-
-def user_memberships(db: Session, user_id: int) -> list[MerchantMember]:
-    return list(
-        db.scalars(
-            select(MerchantMember)
-            .where(MerchantMember.user_id == user_id)
-            .order_by(MerchantMember.id)
-        )
-    )
 
 
 def update_user_profile(
@@ -203,12 +192,20 @@ def change_password(
     return revoked
 
 
-def _default_scope(db: Session, user: User) -> tuple[str, int | None]:
-    membership = db.scalar(
-        select(MerchantMember).where(MerchantMember.user_id == user.id).order_by(MerchantMember.id)
+def _owned_merchant(db: Session, user_id: int, merchant_id: int | None) -> Merchant | None:
+    if merchant_id is None:
+        return None
+    return db.scalar(
+        select(Merchant).where(Merchant.id == merchant_id, Merchant.owner_user_id == user_id)
     )
-    if membership:
-        return "merchant", membership.merchant_id
+
+
+def _default_scope(db: Session, user: User) -> tuple[str, int | None]:
+    merchant = db.scalar(
+        select(Merchant).where(Merchant.owner_user_id == user.id).order_by(Merchant.id)
+    )
+    if merchant:
+        return "merchant", merchant.id
     return "patron", None
 
 
@@ -226,13 +223,7 @@ def create_session(
         scope_type = active_scope_type
         merchant_id = active_merchant_id if scope_type == "merchant" else None
     if scope_type == "merchant":
-        membership = db.scalar(
-            select(MerchantMember).where(
-                MerchantMember.user_id == user.id,
-                MerchantMember.merchant_id == merchant_id,
-            )
-        )
-        if membership is None:
+        if _owned_merchant(db, user.id, merchant_id) is None:
             raise forbidden()
     session = BrowserSession(
         token_hash=hash_token(token),
@@ -254,7 +245,6 @@ def create_session(
 class AuthContext:
     user: User
     session: BrowserSession
-    membership: MerchantMember | None
     merchant: Merchant | None
     permissions: set[str]
 
@@ -280,33 +270,18 @@ def resolve_session(db: Session, token: str | None) -> AuthContext:
     user = db.get(User, session.user_id)
     if user is None or user.status != "active":
         raise unauthorized("账号不可用", "ACCOUNT_DISABLED")
-    membership = None
     merchant = None
     if session.active_scope_type == "merchant":
-        membership = db.scalar(
-            select(MerchantMember).where(
-                MerchantMember.user_id == user.id,
-                MerchantMember.merchant_id == session.active_merchant_id,
-            )
-        )
-        merchant = db.get(Merchant, session.active_merchant_id) if session.active_merchant_id else None
-        if membership is None or merchant is None:
+        merchant = _owned_merchant(db, user.id, session.active_merchant_id)
+        if merchant is None:
             session.active_scope_type = "patron"
             session.active_merchant_id = None
-            membership = None
-            merchant = None
     if session.active_scope_type not in {"merchant", "patron"}:
         session.active_scope_type = "patron"
         session.active_merchant_id = None
     if (now - session.last_seen_at).total_seconds() > 300:
         session.last_seen_at = now
-    permissions = permissions_for(
-        None,
-        membership.role if membership else None,
-    )
-    if session.active_scope_type == "patron":
-        permissions = set()
-    return AuthContext(user, session, membership, merchant, permissions)
+    return AuthContext(user, session, merchant, set())
 
 
 def require_permission(ctx: AuthContext, permission: str) -> None:

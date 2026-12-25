@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 
 from app.core.db import SessionLocal
 from app.management.main import app as management_app
-from app.models import AuditLog, Merchant, MerchantApp, MerchantMember, SystemConfig, User
+from app.models import AuditLog, Merchant, MerchantApp, SystemConfig, User
 from app.services.system_configs import (
     APP_CREATION_KEY,
     MERCHANT_REGISTRATION_KEY,
@@ -89,13 +89,13 @@ def test_disabled_merchant_registration_still_allows_plain_accounts(management, 
             json={
                 "email": plain_email,
                 "password": "Register#2026",
-                "display_name": "受邀成员",
+                "display_name": "普通账号",
             },
         )
         assert plain.status_code == 200, plain.text
         plain_me = plain.json()
         assert plain_me["created_merchant"] is None
-        assert plain_me["memberships"] == []
+        assert plain_me["merchants"] == []
         assert plain_me["features"]["allow_merchant_registration"] is False
 
         try_create = newcomer.post(
@@ -115,20 +115,14 @@ def test_disabled_merchant_registration_still_allows_plain_accounts(management, 
             assert plain_user is not None
             assert (
                 db.scalar(
-                    select(MerchantMember.id).where(
-                        MerchantMember.user_id == plain_user.id
-                    )
+                    select(Merchant.id).where(Merchant.owner_user_id == plain_user.id)
                 )
                 is None
             )
 
     owner = login(management, data["merchant_email"], data["merchant_password"])
-    invited = management.post(
-        f"/api/console/merchants/{data['merchant_id']}/members",
-        headers=_csrf(owner),
-        json={"email": plain_email, "role": "viewer"},
-    )
-    assert invited.status_code == 200, invited.text
+    assert owner["active_scope"]["type"] == "merchant"
+    assert management.get("/api/console/apps").status_code == 200
 
     _set_switch(MERCHANT_REGISTRATION_KEY, "true")
     opened_email = "open-new-merchant@test.local"

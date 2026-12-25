@@ -36,7 +36,7 @@ async function submit() {
       <button class="btn btn-primary btn-block auth-submit" :disabled="loading">{{ loading ? '正在登录…' : '登录' }} <span>→</span></button>
       <p class="auth-switch">还没有账号？<router-link to="/register">注册并创建商户</router-link></p>
     </form>
-    <div class="auth-note"><span>i</span> 一个账号可以加入一个或多个商户，登录后可在控制台切换当前商户。</div>
+    <div class="auth-note"><span>i</span> 一个账号可以拥有一个或多个商户，登录后可在控制台切换当前商户。</div>
   </AuthFrame>
 </template>
 

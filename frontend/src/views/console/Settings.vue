@@ -75,7 +75,6 @@ onMounted(load)
           </div>
           <div class="console-detail-list">
             <div><span>商户编号</span><b class="console-mono">{{ auth.merchant.public_id }}</b></div>
-            <div><span>我的角色</span><b>{{ auth.merchant.role_label || auth.merchant.role || '—' }}</b></div>
             <div><span>审核说明</span><b>{{ auth.merchant.review_reason || '—' }}</b></div>
           </div>
         </section>

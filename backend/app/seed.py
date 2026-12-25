@@ -20,7 +20,6 @@ from app.models import (
 )
 from app.services.auth import hash_password
 from app.services.control import (
-    add_merchant_member,
     create_app,
     create_merchant,
     publish_app,
@@ -92,7 +91,7 @@ def seed_dev() -> None:
                 )
                 db.add(owner)
                 db.flush()
-            merchant, membership = create_merchant(
+            merchant = create_merchant(
                 db,
                 name="示例数字服务",
                 owner_user_id=owner.id,
@@ -112,7 +111,7 @@ def seed_dev() -> None:
             )
             db.add(pending_owner)
             db.flush()
-            pending, _ = create_merchant(
+            pending = create_merchant(
                 db,
                 name="青禾内容工作室",
                 owner_user_id=pending_owner.id,

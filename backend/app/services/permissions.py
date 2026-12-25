@@ -1,52 +1,5 @@
 from __future__ import annotations
 
-MERCHANT_ROLE_PERMISSIONS: dict[str, set[str]] = {
-    "owner": {
-        "merchant:stats:read",
-        "merchant:payments:read",
-        "merchant:refunds:read",
-        "merchant:refunds:create",
-        "merchant:apps:read",
-        "merchant:apps:manage",
-        "merchant:members:read",
-        "merchant:members:manage",
-        "merchant:notifications:read",
-        "merchant:notifications:resend",
-        "merchant:settings:manage",
-        "merchant:qrcodes:read",
-        "merchant:qrcodes:manage",
-    },
-    "finance": {
-        "merchant:stats:read",
-        "merchant:payments:read",
-        "merchant:refunds:read",
-        "merchant:refunds:create",
-        "merchant:notifications:read",
-        "merchant:notifications:resend",
-        "merchant:qrcodes:read",
-    },
-    "developer": {
-        "merchant:stats:read",
-        "merchant:payments:read",
-        "merchant:refunds:read",
-        "merchant:apps:read",
-        "merchant:apps:manage",
-        "merchant:notifications:read",
-        "merchant:notifications:resend",
-        "merchant:qrcodes:read",
-        "merchant:qrcodes:manage",
-    },
-    "viewer": {
-        "merchant:stats:read",
-        "merchant:payments:read",
-        "merchant:refunds:read",
-        "merchant:apps:read",
-        "merchant:members:read",
-        "merchant:notifications:read",
-        "merchant:qrcodes:read",
-    },
-}
-
 PLATFORM_ROLE_PERMISSIONS: dict[str, set[str]] = {
     "admin": {
         "platform:dashboard:read",
@@ -93,23 +46,14 @@ PLATFORM_ROLE_PERMISSIONS: dict[str, set[str]] = {
     },
 }
 
-MERCHANT_ROLE_LABELS = {
-    "owner": "所有者",
-    "finance": "财务",
-    "developer": "开发者",
-    "viewer": "只读成员",
-}
 PLATFORM_ROLE_LABELS = {"admin": "平台管理员", "operator": "运营审核", "auditor": "只读审计"}
 
 
-def permissions_for(platform_role: str | None, merchant_role: str | None) -> set[str]:
-    result: set[str] = set()
-    if platform_role:
-        result |= PLATFORM_ROLE_PERMISSIONS.get(platform_role, set())
-    if merchant_role:
-        result |= MERCHANT_ROLE_PERMISSIONS.get(merchant_role, set())
-    return result
+def permissions_for(platform_role: str | None) -> set[str]:
+    if not platform_role:
+        return set()
+    return set(PLATFORM_ROLE_PERMISSIONS.get(platform_role, set()))
 
 
-def has_permission(platform_role: str | None, merchant_role: str | None, permission: str) -> bool:
-    return permission in permissions_for(platform_role, merchant_role)
+def has_permission(platform_role: str | None, permission: str) -> bool:
+    return permission in permissions_for(platform_role)

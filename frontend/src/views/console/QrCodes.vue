@@ -27,7 +27,6 @@ const busyId = ref<number | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const selectedFile = ref<File | null>(null)
 const previewUrl = ref('')
-const canManage = computed(() => auth.can('merchant:qrcodes:manage'))
 const defaults = () => ({
   merchant_id: '', name: '', channel: 'wechat_qr', amount_mode: 'any',
   fixed_amount_yuan: '', content: '', remark: '', app_owner: '',
@@ -250,7 +249,6 @@ onBeforeUnmount(clearPreview)
     >
       <template #actions>
         <el-button
-          v-if="canManage"
           type="primary"
           :disabled="scope.selectedApp?.status === 'disabled'"
           :title="scope.selectedApp?.status === 'disabled' ? '停用应用不能新增二维码' : ''"
@@ -382,7 +380,7 @@ onBeforeUnmount(clearPreview)
         <el-table-column label="更新时间" width="160">
           <template #default="{ row }"><span class="console-muted">{{ dt(row.updated_at) }}</span></template>
         </el-table-column>
-        <el-table-column v-if="canManage" label="操作" width="292" fixed="right" align="center" class-name="console-table-actions">
+        <el-table-column label="操作" width="292" fixed="right" align="center" class-name="console-table-actions">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button link type="primary" :loading="busyId === row.id" @click="recognize(row)">重新识别</el-button>

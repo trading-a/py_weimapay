@@ -60,10 +60,6 @@ async function resend(item: any) {
   }
 }
 
-function canResend() {
-  return auth.can('merchant:notifications:resend')
-}
-
 function changePage() {
   void load()
 }
@@ -139,7 +135,7 @@ const scope = useScopedLoader(async () => {
         <el-table-column label="操作" width="104" fixed="right" align="center" class-name="console-table-actions">
           <template #default="{ row }">
             <el-button
-              v-if="canResend() && ['failed', 'delivered'].includes(row.status)"
+              v-if="['failed', 'delivered'].includes(row.status)"
               link
               type="primary"
               :loading="resendingId === row.id"

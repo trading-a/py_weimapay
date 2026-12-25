@@ -34,7 +34,6 @@ def _register(client: TestClient, email: str, merchant_name: str):
 def test_owner_can_create_app_with_csrf_and_gateway_uses_it(management, gateway, data):
     me = login(management, data["merchant_email"], data["merchant_password"])
     assert me["active_scope"]["type"] == "merchant"
-    assert "merchant:apps:manage" in me["permissions"]
     payload = {
         "name": "备用收款",
         "mid": "20002",
@@ -69,7 +68,6 @@ def test_registration_and_platform_entry_role_cannot_manage_merchants(management
         merchant_id = pending_me["created_merchant"]["id"]
         assert pending_me["created_merchant"]["status"] == "pending"
         assert pending_me["active_scope"]["type"] == "merchant"
-        assert "merchant:apps:manage" in pending_me["permissions"]
         cannot_review = management.post(
             f"/api/console/merchants/{merchant_id}/approve",
             json={"reason": "self"},
@@ -95,7 +93,7 @@ def test_registration_and_platform_entry_role_cannot_manage_merchants(management
         entry_me = login(entry_client, "platform-entry@test.local", "Entry@123456")
         assert entry_me["is_platform"] is False
         assert entry_me["active_scope"]["type"] != "platform"
-        assert not any(permission.startswith("platform:") for permission in entry_me["permissions"])
+        assert "permissions" not in entry_me
         approved = entry_client.post(
             f"/api/console/merchants/{merchant_id}/approve",
             json={"reason": "资料完整"},
@@ -215,3 +213,36 @@ def test_management_refund_calls_gateway_and_scope_stats(management, gateway, da
 def test_internal_api_rejects_missing_service_token(gateway):
     response = gateway.post("/internal/v1/notifications/1/resend")
     assert response.status_code == 403
+
+
+def test_owner_can_switch_between_multiple_merchants(management, data):
+    me = login(management, data["merchant_email"], data["merchant_password"])
+    created = management.post(
+        "/api/console/merchants",
+        json={"name": "第二商户"},
+        headers=_csrf(me),
+    )
+    assert created.status_code == 200, created.text
+    second = created.json()["merchant"]
+    assert second["id"] != data["merchant_id"]
+
+    switched = management.post(
+        "/api/auth/switch-scope",
+        json={"type": "merchant", "merchant_id": second["id"]},
+        headers=_csrf(me),
+    )
+    assert switched.status_code == 200, switched.text
+    body = switched.json()
+    assert body["active_scope"]["merchant"]["id"] == second["id"]
+    assert {item["id"] for item in body["merchants"]} == {
+        data["merchant_id"],
+        second["id"],
+    }
+
+    switched_back = management.post(
+        "/api/auth/switch-scope",
+        json={"type": "merchant", "merchant_id": data["merchant_id"]},
+        headers=_csrf(me),
+    )
+    assert switched_back.status_code == 200
+    assert switched_back.json()["active_scope"]["merchant"]["id"] == data["merchant_id"]
