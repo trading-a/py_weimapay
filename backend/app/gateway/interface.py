@@ -36,17 +36,47 @@ def interface_error(message: str, code: int = -1) -> JSONResponse:
     return JSONResponse({"code": code, "msg": message})
 
 
+def _json_object_without_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("重复的请求参数：" + key)
+        result[key] = value
+    return result
+
+
 async def _read_params(request: Request) -> dict[str, str]:
     pairs: list[tuple[str, str]] = list(request.query_params.multi_items())
     content_type = request.headers.get("content-type", "")
-    if request.method == "POST" and (
-        content_type.startswith("application/x-www-form-urlencoded")
-        or content_type.startswith("multipart/form-data")
-    ):
-        form = await request.form()
-        for key, value in form.multi_items():
-            if isinstance(value, str):
-                pairs.append((key, value))
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if request.method == "POST":
+        if media_type in {"application/x-www-form-urlencoded", "multipart/form-data"}:
+            form = await request.form()
+            for key, value in form.multi_items():
+                if isinstance(value, str):
+                    pairs.append((key, value))
+        elif media_type == "application/json" or media_type.endswith("+json"):
+            raw = await request.body()
+            if raw.strip():
+                try:
+                    data = json.loads(
+                        raw.decode("utf-8"),
+                        object_pairs_hook=_json_object_without_duplicates,
+                    )
+                except UnicodeDecodeError as exc:
+                    raise ValueError("JSON 请求体必须使用 UTF-8 编码") from exc
+                except json.JSONDecodeError as exc:
+                    raise ValueError("请求体不是有效的 JSON") from exc
+                if not isinstance(data, dict):
+                    raise ValueError("JSON 请求体必须是对象")
+                for key, value in data.items():
+                    if not isinstance(value, str):
+                        raise ValueError("JSON 请求参数必须全部为字符串：" + key)
+                    pairs.append((key, value))
+        else:
+            raw = await request.body()
+            if raw.strip():
+                raise ValueError("请求体只支持表单或 JSON")
     counts: dict[str, int] = {}
     result: dict[str, str] = {}
     for key, value in pairs:
@@ -84,7 +114,7 @@ def _get_order_payment(db: Session, params: dict[str, str]) -> tuple[object, App
     return payment, publication, snapshot_of(publication)
 
 
-@router.api_route("/createOrder", methods=["GET", "POST"])
+@router.api_route("/pay/createOrder", methods=["GET", "POST"])
 async def create_order(request: Request, db: Session = Depends(get_db)):
     try:
         params = await _read_params(request)
@@ -150,7 +180,6 @@ async def create_order(request: Request, db: Session = Depends(get_db)):
 
 
 @router.api_route("/pay/getOrder", methods=["GET", "POST"])
-@router.api_route("/getOrder", methods=["GET", "POST"])
 async def get_order(request: Request, db: Session = Depends(get_db)):
     try:
         params = await _read_params(request)
@@ -161,36 +190,15 @@ async def get_order(request: Request, db: Session = Depends(get_db)):
         return interface_error(exc.message)
     if not _query_allowed(request, publication, snap):
         return interface_error("来源地址未授权")
-    return JSONResponse({"code": 1, "msg": "成功", "data": payment_fields(payment, publication)})
+    data = payment_fields(payment, publication)
+    data["returnUrl"] = ""
+    if payment.status == "succeeded":
+        key = decrypt_secret(snap.get("key_enc"))
+        data["returnUrl"] = signed_return_url(payment, publication, key)
+    return JSONResponse({"code": 1, "msg": "成功", "data": data})
 
 
-@router.api_route("/pay/checkOrder", methods=["GET", "POST"])
-@router.api_route("/checkOrder", methods=["GET", "POST"])
-async def check_order(request: Request, db: Session = Depends(get_db)):
-    try:
-        params = await _read_params(request)
-        payment, publication, snap = _get_order_payment(db, params)
-    except ValueError as exc:
-        return interface_error(str(exc))
-    except AppError as exc:
-        return interface_error(exc.message)
-    if not _query_allowed(request, publication, snap):
-        return interface_error("来源地址未授权")
-    if payment.status != "succeeded":
-        if payment.status in {"failed", "canceled", "expired"}:
-            return interface_error("订单已过期")
-        return interface_error("订单未支付")
-    key = decrypt_secret(snap.get("key_enc"))
-    return JSONResponse(
-        {
-            "code": 1,
-            "msg": "成功",
-            "data": signed_return_url(payment, publication, key),
-        }
-    )
-
-
-@router.get("/pay/payinfo")
+@router.get("/pay/payInfo")
 def pay_info(orderId: str, db: Session = Depends(get_db)):  # noqa: N803 - protocol query name
     try:
         payment = payment_by_order_no(db, orderId)
@@ -199,6 +207,6 @@ def pay_info(orderId: str, db: Session = Depends(get_db)):  # noqa: N803 - proto
     return RedirectResponse(url=pay_url(payment), status_code=302)
 
 
-@router.get("/getpayurl")
+@router.get("/pay/getPayUrl")
 def get_pay_url() -> PlainTextResponse:
     return PlainTextResponse(urlsplit(get_settings().gateway_public_url).netloc)

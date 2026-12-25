@@ -4,7 +4,7 @@ r"""在独立数据库和独立端口上模拟一笔完整的商户支付。
     管理端登录并登记回调地址 -> 配置已发布
     -> 准备个人收款码渠道与二维码资产
     -> 关闭管理进程
-    -> 商户调用 /createOrder -> 打开托管收银台即显示商户码
+    -> 商户调用 /pay/createOrder -> 打开托管收银台即显示商户码
     -> 按 reallyPrice 调 /appPush 确认到账 -> 收银台状态接口返回签名返回地址
     -> 未启动 worker 时付款已入账但通知未确认（state=2）
     -> 启动 worker -> 商户服务器验签并返回 success -> state=1
@@ -336,7 +336,7 @@ def run(database_url: str) -> dict:
         sign = hashlib.md5(sign_raw.encode("utf-8")).hexdigest()
         with httpx.Client(base_url=gateway_url, timeout=10, trust_env=False, follow_redirects=False) as customer:
             created = customer.get(
-                "/createOrder",
+                "/pay/createOrder",
                 params={
                     "mid": DEV_MID,
                     "payId": pay_id,
@@ -394,8 +394,8 @@ def run(database_url: str) -> dict:
             status = customer.get(checkout_path + "/status").json()
             assert status["status"] == "succeeded" and status["redirect_url"]
             assert status["redirect_url"].startswith(callback_url + "/return")
-            check = customer.get("/pay/checkOrder", params={"orderId": order_id}).json()
-            assert check["code"] == 1 and callback_url + "/return" in check["data"]
+            check = customer.get("/pay/getOrder", params={"orderId": order_id}).json()
+            assert check["code"] == 1 and callback_url + "/return" in check["data"]["returnUrl"]
             return_page = customer.get(status["redirect_url"])
             assert return_page.status_code == 200 and "商户返回页" in return_page.text
             assert state.return_event.is_set()
@@ -499,7 +499,7 @@ def run(database_url: str) -> dict:
                     ).encode("utf-8")
                 ).hexdigest()
                 app_push_created = gateway_client.get(
-                    "/createOrder",
+                    "/pay/createOrder",
                     params={
                         "mid": DEV_MID,
                         "payId": app_push_order_no,

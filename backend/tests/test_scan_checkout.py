@@ -72,7 +72,7 @@ def test_personal_qr_any_amount_checkout_status_and_attribution(gateway, data):
     pay_id = "SCAN-HTML-1"
     sign = sign_params(data["mid"], pay_id, "test-param", "1", "10.00", data["key"])
     redirect = gateway.post(
-        "/createOrder",
+        "/pay/createOrder",
         data={
             "mid": data["mid"],
             "payId": pay_id,

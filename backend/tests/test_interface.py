@@ -15,6 +15,7 @@ def test_create_order_query_checkout_and_result(gateway, data):
     assert body["msg"] == "成功"
     item = body["data"]
     assert item["payId"] == "IFACE-0001"
+    assert item["param"] == "test-param"
     assert item["payType"] == 1
     assert item["price"] == "1.20"
     assert item["reallyPrice"] == "1.20"
@@ -27,7 +28,8 @@ def test_create_order_query_checkout_and_result(gateway, data):
     order = gateway.get("/pay/getOrder", params={"orderId": item["orderId"]}).json()
     assert order["code"] == 1
     assert order["data"]["state"] == 0
-    assert gateway.get("/pay/checkOrder", params={"orderId": item["orderId"]}).json()["code"] == -1
+    assert order["data"]["param"] == "test-param"
+    assert order["data"]["returnUrl"] == ""
 
     path = urlsplit(item["payUrl"]).path
     page = gateway.get(path)
@@ -63,9 +65,20 @@ def test_create_order_query_checkout_and_result(gateway, data):
 
     after = gateway.get("/pay/getOrder", params={"orderId": item["orderId"]}).json()
     assert after["data"]["state"] == 1
-    check = gateway.get("/pay/checkOrder", params={"orderId": item["orderId"]}).json()
-    assert check["code"] == 1
-    assert "payId=IFACE-0001" in check["data"]
+    returned_url = urlsplit(after["data"]["returnUrl"])
+    assert returned_url.netloc == "merchant.test"
+    returned_query = {key: values[0] for key, values in parse_qs(returned_url.query).items()}
+    assert returned_query["payId"] == "IFACE-0001"
+    signed_raw = (
+        returned_query["mid"]
+        + returned_query["payId"]
+        + returned_query["param"]
+        + returned_query["type"]
+        + returned_query["price"]
+        + returned_query["reallyPrice"]
+        + data["key"]
+    )
+    assert returned_query["sign"] == hashlib.md5(signed_raw.encode()).hexdigest()
 
 
 def test_interface_rejects_bad_signature_and_duplicate_order(gateway, data):
@@ -76,7 +89,7 @@ def test_interface_rejects_bad_signature_and_duplicate_order(gateway, data):
     assert "订单号已存在" in duplicate.json()["msg"]
 
     bad = gateway.get(
-        "/createOrder",
+        "/pay/createOrder",
         params={
             "mid": data["mid"],
             "payId": "BAD-SIGN-1",
@@ -96,7 +109,7 @@ def test_interface_post_form_and_is_html_redirect(gateway, data):
     pay_id = "FORM-0001"
     sign = sign_params(data["mid"], pay_id, "中文参数", "2", "2.50", data["key"])
     response = gateway.post(
-        "/createOrder",
+        "/pay/createOrder",
         data={
             "mid": data["mid"],
             "payId": pay_id,
@@ -112,7 +125,7 @@ def test_interface_post_form_and_is_html_redirect(gateway, data):
     assert "/c/" in response.headers["location"]
 
     duplicate_params = gateway.get(
-        "/createOrder",
+        "/pay/createOrder",
         params=[
             ("mid", data["mid"]),
             ("mid", data["mid"]),
@@ -133,10 +146,101 @@ def test_interface_rejects_unregistered_callback_domain(gateway, data):
     assert "回调地址" in response.json()["msg"]
 
 
-def test_getpayurl_and_payinfo_routes(gateway, data):
-    assert gateway.get("/getpayurl").text == "127.0.0.1:8001"
+def test_get_pay_url_and_pay_info_routes(gateway, data):
+    assert gateway.get("/pay/getPayUrl").text == "127.0.0.1:8001"
     created = create_order(gateway, data, "INFO-0001").json()["data"]
-    info = gateway.get("/pay/payinfo", params={"orderId": created["orderId"]}, follow_redirects=False)
+    info = gateway.get("/pay/payInfo", params={"orderId": created["orderId"]}, follow_redirects=False)
     assert info.status_code == 302
     assert "/c/" in info.headers["location"]
-    assert gateway.get("/pay/payinfo", params={"orderId": "not-there"}).status_code == 404
+    assert gateway.get("/pay/payInfo", params={"orderId": "not-there"}).status_code == 404
+
+
+def test_interface_accepts_json_post_for_create_and_query(gateway, data):
+    pay_id = "JSON-0001"
+    payload = {
+        "mid": data["mid"],
+        "payId": pay_id,
+        "param": "json-param",
+        "type": "1",
+        "price": "1.00",
+        "sign": sign_params(data["mid"], pay_id, "json-param", "1", "1.00", data["key"]),
+    }
+    created = gateway.post("/pay/createOrder", json=payload)
+    assert created.status_code == 200
+    body = created.json()
+    assert body["code"] == 1
+    assert body["data"]["param"] == "json-param"
+
+    queried = gateway.post(
+        "/pay/getOrder",
+        json={"orderId": body["data"]["orderId"]},
+    )
+    assert queried.status_code == 200
+    result = queried.json()
+    assert result["code"] == 1
+    assert result["data"]["param"] == "json-param"
+    assert result["data"]["returnUrl"] == ""
+
+
+def test_interface_rejects_invalid_json_params_without_creating_order(gateway, data):
+    pay_id = "JSON-BAD-1"
+    payload = {
+        "mid": data["mid"],
+        "payId": pay_id,
+        "param": "",
+        "type": "1",
+        "price": "1.00",
+        "sign": sign_params(data["mid"], pay_id, "", "1", "1.00", data["key"]),
+    }
+
+    numeric = gateway.post("/pay/createOrder", json={**payload, "price": 1.0})
+    assert numeric.json()["code"] == -1
+    assert "字符串" in numeric.json()["msg"]
+
+    duplicated_across = gateway.post(
+        "/pay/createOrder",
+        params={"mid": data["mid"]},
+        json=payload,
+    )
+    assert duplicated_across.json()["code"] == -1
+    assert "重复" in duplicated_across.json()["msg"]
+
+    duplicated_body = gateway.post(
+        "/pay/createOrder",
+        content='{"mid": "1", "mid": "2"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert duplicated_body.json()["code"] == -1
+    assert "重复" in duplicated_body.json()["msg"]
+
+    malformed = gateway.post(
+        "/pay/createOrder",
+        content='{"mid":',
+        headers={"Content-Type": "application/json"},
+    )
+    assert malformed.json()["code"] == -1
+
+    unsupported = gateway.post(
+        "/pay/createOrder",
+        content="mid=1&payId=x",
+        headers={"Content-Type": "text/plain"},
+    )
+    assert unsupported.json()["code"] == -1
+    assert "表单或 JSON" in unsupported.json()["msg"]
+
+    created = gateway.post("/pay/createOrder", json=payload)
+    assert created.json()["code"] == 1
+
+
+def test_removed_interface_paths_are_not_registered(gateway):
+    for path in (
+        "/createOrder",
+        "/getOrder",
+        "/checkOrder",
+        "/pay/checkOrder",
+        "/pay/payinfo",
+        "/getpayurl",
+    ):
+        assert gateway.get(path).status_code == 404, path
+    assert gateway.post("/createOrder").status_code == 404
+    assert gateway.post("/pay/checkOrder").status_code == 404

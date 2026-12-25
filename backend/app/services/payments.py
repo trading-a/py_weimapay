@@ -291,6 +291,7 @@ def interface_state(payment: Payment) -> int:
 def payment_fields(payment: Payment, publication: AppPublication) -> dict:
     return {
         "payId": payment.merchant_order_no,
+        "param": payment.param,
         "orderId": payment.order_no,
         "payType": payment.channel_type or 0,
         "price": amount_text(payment.order_amount),

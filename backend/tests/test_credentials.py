@@ -98,7 +98,7 @@ def test_rotate_secret_invalidates_old_key_and_updates_monitor_config(
 
     def create(sign: str, pay_id: str):
         return gateway.get(
-            "/createOrder",
+            "/pay/createOrder",
             params={
                 "mid": data["mid"],
                 "payId": pay_id,

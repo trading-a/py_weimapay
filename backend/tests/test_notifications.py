@@ -76,8 +76,9 @@ def test_interface_callback_delivery_ack_changes_state(gateway, data, callback_s
     base_url, paths = callback_server
     _set_notify(data, base_url + "/ok?from=callback")
     item = _create_and_pay(gateway, data, "CB-OK-0001")
-    assert gateway.get("/pay/getOrder", params={"orderId": item["orderId"]}).json()["data"]["state"] == 2
-    assert gateway.get("/pay/checkOrder", params={"orderId": item["orderId"]}).json()["code"] == 1
+    pending = gateway.get("/pay/getOrder", params={"orderId": item["orderId"]}).json()
+    assert pending["data"]["state"] == 2
+    assert "payId=CB-OK-0001" in pending["data"]["returnUrl"]
 
     db = SessionLocal()
     try:

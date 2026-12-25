@@ -173,7 +173,7 @@ def create_order(
         params["notifyUrl"] = notify_url
     if return_url:
         params["returnUrl"] = return_url
-    return client.get("/createOrder", params=params)
+    return client.get("/pay/createOrder", params=params)
 
 
 def login(client: TestClient, email: str, password: str):
