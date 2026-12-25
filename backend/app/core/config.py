@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,6 +24,7 @@ class Settings(BaseSettings):
     password_rounds: int = 10
 
     gateway_public_url: str = "http://127.0.0.1:8001"
+    gateway_public_urls: str = ""
     management_public_url: str = "http://127.0.0.1:8000"
     gateway_internal_url: str = "http://127.0.0.1:8001"
     management_internal_url: str = "http://127.0.0.1:8000"
@@ -57,6 +59,27 @@ class Settings(BaseSettings):
     @property
     def effective_master_key(self) -> str:
         return self.master_key or self.secret_key
+
+    @property
+    def gateway_public_hosts(self) -> list[str]:
+        """返回 /pay/getPayUrl 对外公布的主机，按配置顺序去重。"""
+        raw = self.gateway_public_urls.strip()
+        candidates = re.split(r"[\s,]+", raw) if raw else [self.gateway_public_url]
+        hosts: list[str] = []
+        for candidate in candidates:
+            value = candidate.strip()
+            if not value:
+                continue
+            parsed = urlsplit(value)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                continue
+            if parsed.netloc not in hosts:
+                hosts.append(parsed.netloc)
+        if not hosts:
+            fallback = urlsplit(self.gateway_public_url).netloc
+            if fallback:
+                hosts.append(fallback)
+        return hosts
 
     @property
     def public_contact(self) -> str:

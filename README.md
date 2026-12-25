@@ -326,6 +326,7 @@ npm run build
 | `WM_PLATFORM_ADMIN_URL` | 平台管理入口跳转的独立后台地址，默认 `http://127.0.0.1:8100` |
 | `WM_PLATFORM_HANDOFF_SECRET` | 商户门户到独立平台后台的 60 秒短时登录凭据 HMAC 密钥；生产必须为随机值，两边一致 |
 | `WM_GATEWAY_PUBLIC_URL` | 拼出收银台地址，也决定监控端配置二维码里的网关主机；必须是手机和客户能访问的站点根地址，不能是 `127.0.0.1` |
+| `WM_GATEWAY_PUBLIC_URLS` | 可选，`/pay/getPayUrl` 返回的多个网关主机，逗号或换行分隔完整 URL；为空时使用 `WM_GATEWAY_PUBLIC_URL` 的单个主机 |
 | `WM_GATEWAY_BIND_HOST` | 服务脚本的网关监听地址，默认 `127.0.0.1`；局域网开发可设为 `0.0.0.0`，生产放在反向代理后时仍建议仅本机监听 |
 | `WM_MANAGEMENT_BIND_HOST` | 商户后台监听地址（在 `backend/.env` 配置），默认 `127.0.0.1`；直接通过 `http://IP:8000` 暴露时设为 `0.0.0.0` |
 | `WM_PLATFORM_ADMIN_BIND_HOST` | 平台后台监听地址（在 `platform_admin/backend/.env` 配置），默认 `127.0.0.1`；直接通过 `http://IP:8100` 暴露时设为 `0.0.0.0` |

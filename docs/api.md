@@ -431,7 +431,7 @@ Content-Type: text/plain; charset=utf-8
 
 `GET /pay/getPayUrl`
 
-返回配置的网关服务地址的主机部分，供客户端拼接请求地址。响应是纯文本，不是完整 URL，也不包含协议。
+返回可用的支付网关主机，供客户端拼接请求地址。响应是纯文本，不是完整 URL，也不包含协议；每行一个主机，末尾没有多余空行。
 
 请求示例：
 
@@ -440,7 +440,7 @@ GET /pay/getPayUrl HTTP/1.1
 Host: pay.example.com
 ```
 
-响应示例：
+单主机响应示例：
 
 ```http
 HTTP/1.1 200 OK
@@ -449,7 +449,20 @@ Content-Type: text/plain; charset=utf-8
 pay.example.com
 ```
 
-如果服务配置包含端口，响应形如 `127.0.0.1:8001`。客户端需要根据实际部署补上 `http://` 或 `https://`。
+多主机响应示例：
+
+```http
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+
+pay1.example.com
+pay2.example.com:8443
+```
+
+- 调用方应从非空行中随机选择一个主机，不要把第一行固定为唯一入口。
+- 某个主机请求失败时，可以换另一个主机重试；创建订单仍使用同一套签名和参数。
+- 如果服务配置包含端口，主机会形如 `127.0.0.1:8001`。客户端需要根据实际部署补上 `http://` 或 `https://`。
+- 只有一个可用主机时，响应与单主机示例完全一致。
 
 ## 4. 异步通知
 

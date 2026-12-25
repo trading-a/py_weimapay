@@ -113,3 +113,5 @@ def test_public_doc_uses_numbered_sections_and_documents_each_endpoint(managemen
     gateway = content["### 3.4 获取网关主机"]
     assert "GET /pay/getPayUrl" in gateway
     assert "响应示例" in gateway
+    assert "每行一个主机" in gateway
+    assert "随机选择" in gateway

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
@@ -211,4 +210,4 @@ def pay_info(orderId: str, db: Session = Depends(get_db)):  # noqa: N803 - proto
 
 @router.get("/pay/getPayUrl")
 def get_pay_url() -> PlainTextResponse:
-    return PlainTextResponse(urlsplit(get_settings().gateway_public_url).netloc)
+    return PlainTextResponse("\n".join(get_settings().gateway_public_hosts))

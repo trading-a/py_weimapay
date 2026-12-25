@@ -4,6 +4,7 @@ import hashlib
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from app.core.config import get_settings
 from conftest import create_order, sign_params
 
 
@@ -163,6 +164,27 @@ def test_get_pay_url_and_pay_info_routes(gateway, data):
     assert info.status_code == 302
     assert "/c/" in info.headers["location"]
     assert gateway.get("/pay/payInfo", params={"orderId": "not-there"}).status_code == 404
+
+
+def test_get_pay_url_returns_multiple_deduplicated_hosts(gateway, monkeypatch):
+    monkeypatch.setattr(
+        get_settings(),
+        "gateway_public_urls",
+        "https://pay1.example.com/one, https://pay2.example.com:8443/two\n"
+        "https://pay1.example.com/duplicate",
+    )
+    response = gateway.get("/pay/getPayUrl")
+    assert response.status_code == 200
+    assert response.text == "pay1.example.com\npay2.example.com:8443"
+
+
+def test_get_pay_url_falls_back_and_ignores_invalid_entries(gateway, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gateway_public_urls", " , not-a-url, https://pay3.example.com/path")
+    assert gateway.get("/pay/getPayUrl").text == "pay3.example.com"
+
+    monkeypatch.setattr(settings, "gateway_public_urls", "   ")
+    assert gateway.get("/pay/getPayUrl").text == "127.0.0.1:8001"
 
 
 def test_interface_accepts_json_post_for_create_and_query(gateway, data):
