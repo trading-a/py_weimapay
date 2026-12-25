@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
-  ArrowDown, Bell, Cellphone, DataAnalysis, Download, Expand, Fold, Grid,
+  ArrowDown, Bell, Cellphone, Check, DataAnalysis, Download, Expand, Fold, Grid,
   OfficeBuilding, Picture, Reading, RefreshLeft, Setting, Shop, SwitchButton,
   Tickets, TrendCharts,
 } from '@element-plus/icons-vue'
@@ -148,14 +148,18 @@ onMounted(async () => {
             <el-icon><ArrowDown /></el-icon>
           </button>
           <template #dropdown>
-            <el-dropdown-menu>
+            <el-dropdown-menu class="console-workspace-menu">
               <el-dropdown-item
                 v-for="m in auth.me?.merchants || []"
                 :key="m.id"
                 :command="{ type: 'merchant', merchant_id: m.id }"
                 :disabled="auth.merchant?.id === m.id"
+                :class="{ 'is-current': auth.merchant?.id === m.id }"
               >
-                <span>{{ m.name }}</span>
+                <span class="console-workspace-option">
+                  <el-icon class="console-workspace-check"><Check /></el-icon>
+                  <span>{{ m.name }}</span>
+                </span>
               </el-dropdown-item>
               <el-dropdown-item v-if="!auth.me?.platform_admin_entry && canCreateMerchant" divided command="__new">＋ 创建商户</el-dropdown-item>
             </el-dropdown-menu>

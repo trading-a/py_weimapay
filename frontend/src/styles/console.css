@@ -469,6 +469,43 @@
   border-radius: var(--console-radius);
 }
 
+.console-workspace-menu .el-dropdown-menu__item {
+  color: var(--console-text-1);
+  font-weight: 500;
+}
+
+.console-workspace-menu .el-dropdown-menu__item:not(.is-disabled):hover {
+  color: var(--console-primary);
+  background: var(--console-primary-soft);
+}
+
+.console-workspace-menu .el-dropdown-menu__item.is-disabled {
+  color: var(--console-text-1);
+  cursor: default;
+  opacity: 1;
+  background: var(--console-primary-soft);
+}
+
+.console-workspace-menu .el-dropdown-menu__item.is-current {
+  font-weight: 600;
+}
+
+.console-workspace-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.console-workspace-check {
+  visibility: hidden;
+  color: var(--console-primary);
+  font-size: 14px;
+}
+
+.console-workspace-menu .is-current .console-workspace-check {
+  visibility: visible;
+}
+
 .console-menu-popper.el-popper {
   overflow: hidden;
   background: #0f172a;
