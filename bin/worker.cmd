@@ -1,16 +1,18 @@
 @echo off
 rem ============================================================
-rem 微码支付网关后台任务 worker（Windows 入口）
-rem 作用：处理到期支付单、异步通知任务和通知重试。
-rem 用法：
-rem   bin\worker.cmd start [--timeout 秒] [--env-file 文件]
-rem   bin\worker.cmd stop [--timeout 秒]
-rem   bin\worker.cmd restart [--timeout 秒] [--env-file 文件]
+rem Weimapay gateway background worker (Windows entry point)
+rem Handles expired payment orders, async notification jobs and retries.
+rem Usage:
+rem   bin\worker.cmd start [--timeout SECONDS] [--env-file FILE]
+rem   bin\worker.cmd stop [--timeout SECONDS]
+rem   bin\worker.cmd restart [--timeout SECONDS] [--env-file FILE]
 rem   bin\worker.cmd status [--json]
-rem   bin\worker.cmd logs [-n 行数] [-f]
-rem 说明：worker 没有 HTTP 端口，status 以进程存活作为健康依据。
-rem 环境变量：WM_PYTHON（Python 路径）、WM_RUNTIME_DIR（运行目录）。
-rem 完整实现和选项见同目录的 _servicectl.py；可用 --help 查看帮助。
+rem   bin\worker.cmd logs [-n LINES] [-f]
+rem Note: worker has no HTTP port; status uses process liveness.
+rem Environment: WM_PYTHON (Python path), WM_RUNTIME_DIR (runtime dir).
+rem Full implementation and options: _servicectl.py in this directory
+rem (run with --help). Keep this file pure ASCII: cmd.exe parses .cmd
+rem files with the console code page and misreads UTF-8 comments.
 rem ============================================================
 setlocal
 set "ROOT=%~dp0.."

@@ -1,11 +1,13 @@
 @echo off
 rem ============================================================
-rem 微码支付业务数据库迁移（Windows 入口）
-rem 作用：对 control 和 gateway 两个 Alembic 配置执行 upgrade head。
-rem 用法：
-rem   bin\migrate.cmd [--env-file 文件]
-rem 数据库地址来自 backend\.env 或当前进程环境变量。
-rem 完整实现见同目录的 _servicectl.py；可用 --help 查看帮助。
+rem Weimapay database migrations (Windows entry point)
+rem Runs "alembic upgrade head" for the control and gateway configs.
+rem Usage:
+rem   bin\migrate.cmd [--env-file FILE]
+rem Database URL comes from backend\.env or the current process env.
+rem Full implementation and options: _servicectl.py in this directory
+rem (run with --help). Keep this file pure ASCII: cmd.exe parses .cmd
+rem files with the console code page and misreads UTF-8 comments.
 rem ============================================================
 setlocal
 set "ROOT=%~dp0.."

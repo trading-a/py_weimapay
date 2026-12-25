@@ -140,6 +140,8 @@ cd ..
 
 `bin` 为每个进程提供 Windows `.cmd` 和 Linux `.sh` 两个薄入口，共用同一个 `_servicectl.py`。每个脚本开头的注释说明本进程的作用和用法，也可以在命令后加 `--help` 查看共享控制器的完整参数。同一套命令同时用于开发和生产的启停，运行环境仍由 `WM_ENV` 和服务配置决定，不再按环境维护两套脚本。
 
+> Windows `.cmd` 入口只写纯 ASCII 注释：`cmd.exe` 按控制台代码页（中文 Windows 为 CP936）解析批处理文件，UTF-8 中文会被误读成乱码命令，甚至让脚本循环报错。各服务的中文说明见 `.\bin\<服务>.cmd --help` 或 `bin/_servicectl.py` 顶部文档字符串。
+
 | 进程 | Windows | Linux | 地址 / 健康检查 |
 |---|---|---|---|
 | 网关 | `bin\gateway.cmd` | `bin/gateway.sh` | `8001` / `/readyz` |

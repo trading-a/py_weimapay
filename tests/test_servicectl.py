@@ -203,3 +203,27 @@ def test_configured_bind_host_prefers_explicit_env_and_falls_back_to_file(tmp_pa
         )
         == "127.0.0.1"
     )
+
+
+def test_windows_entry_scripts_are_ascii_only():
+    """cmd.exe parses .cmd files in the console code page (CP936 on zh-CN).
+
+    Non-ASCII UTF-8 comments get misread as stray commands and can even make
+    cmd loop forever printing parse errors. Keep the Windows entry scripts
+    pure ASCII; Chinese usage notes live in README and `--help` output.
+    """
+    scripts = sorted((ROOT / "bin").glob("*.cmd"))
+    assert [script.name for script in scripts] == [
+        "all.cmd",
+        "gateway.cmd",
+        "management.cmd",
+        "migrate.cmd",
+        "ocr.cmd",
+        "platform-admin.cmd",
+        "worker.cmd",
+    ]
+    for script in scripts:
+        data = script.read_bytes()
+        assert data.startswith(b"@echo off"), script.name
+        assert data.isascii(), f"{script.name} must stay ASCII-only for cmd.exe"
+        assert data.count(b"\n") == data.count(b"\r\n"), script.name

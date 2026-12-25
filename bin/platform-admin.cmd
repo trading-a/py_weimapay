@@ -1,17 +1,19 @@
 @echo off
 rem ============================================================
-rem 微码支付平台运营后台（Windows 入口，8100 端口）
-rem 作用：托管平台前端页面和 API，并管理进程启停、状态和日志。
-rem 用法：
-rem   bin\platform-admin.cmd start [--timeout 秒] [--env-file 文件]
-rem   bin\platform-admin.cmd stop [--timeout 秒]
-rem   bin\platform-admin.cmd restart [--timeout 秒] [--env-file 文件]
+rem Weimapay platform admin console (Windows entry, port 8100)
+rem Serves the platform frontend and API.
+rem Usage:
+rem   bin\platform-admin.cmd start [--timeout SECONDS] [--env-file FILE]
+rem   bin\platform-admin.cmd stop [--timeout SECONDS]
+rem   bin\platform-admin.cmd restart [--timeout SECONDS] [--env-file FILE]
 rem   bin\platform-admin.cmd status [--json]
-rem   bin\platform-admin.cmd logs [-n 行数] [-f]
-rem   bin\platform-admin.cmd build        rem 构建平台后台前端 dist
-rem   bin\platform-admin.cmd init         rem 初始化平台员工库和菜单
-rem 环境变量：WM_PYTHON（Python 路径）、WM_RUNTIME_DIR（运行目录）。
-rem 完整实现和选项见同目录的 _servicectl.py；可用 --help 查看帮助。
+rem   bin\platform-admin.cmd logs [-n LINES] [-f]
+rem   bin\platform-admin.cmd build        (build platform frontend dist)
+rem   bin\platform-admin.cmd init         (init platform staff DB and menus)
+rem Environment: WM_PYTHON (Python path), WM_RUNTIME_DIR (runtime dir).
+rem Full implementation and options: _servicectl.py in this directory
+rem (run with --help). Keep this file pure ASCII: cmd.exe parses .cmd
+rem files with the console code page and misreads UTF-8 comments.
 rem ============================================================
 setlocal
 set "ROOT=%~dp0.."
