@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 关键产品约束：
 
 - 金额一律用整数分；时间统一为 UTC 并截断到秒（MySQL 5.7 的 DATETIME 会舍入小数秒）。
-- 支付确认**只**接受经签名、时间戳校验的 `/appPush` 上报或已验签的正式渠道适配器。OCR、截图、二维码内容永远不会改变支付状态。
+- 支付确认**只**接受经签名、时间戳校验的 `/appPush` 上报或已验签的正式渠道适配器；商户控制台补单是受控例外：仅当前商户归属账号可发起，同步向订单 `notifyUrl` 发送支付成功通知，只有商户返回 HTTP 2xx 且正文去空白后为 `success` 才把支付单置为成功，并写入 `pay_manual_completions` 与审计。OCR、截图、二维码内容永远不会改变支付状态。
 - 当前没有接入任何正式收单渠道：`test` provider 仅用于本地联调；`personal_qr` 是兼容模式（个人收款码 + 监控端 APK 确认）。生产收款由 `WM_PRODUCTION_PAYMENTS_ENABLED` 控制，但开关不会把测试渠道变成正式渠道。
 - `docs/api.md` 是唯一的商户接口文档；后端通过 `/api/integration-docs` 白名单读取并提供给 Vue 渲染。不要在前端代码里复制接口字段或示例。完整的 AppPush 签名协议只在平台后台向管理员开放。
 

@@ -14,6 +14,21 @@ const loadFailed = ref(false)
 const refundDialog = ref(false)
 const refunding = ref(false)
 const form = reactive({ amount: '', reason: '' })
+const supplementDialog = ref(false)
+const supplementing = ref(false)
+const supplementForm = reactive({ reason: '', evidence_no: '' })
+const supplementOutcome: Record<string, string> = {
+  succeeded: '补单成功',
+  notification_failed: '通知失败',
+  state_conflict: '状态冲突',
+  already_succeeded: '已由其他路径成功',
+}
+
+function supplementTagType(outcome: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (outcome === 'succeeded') return 'success'
+  if (outcome === 'already_succeeded') return 'info'
+  return 'danger'
+}
 
 const remaining = computed(() => payment.value ? payment.value.amount - payment.value.refunded_amount - payment.value.refund_pending_amount : 0)
 
@@ -53,6 +68,37 @@ async function submitRefund() {
   }
 }
 
+function openSupplement() {
+  supplementForm.reason = ''
+  supplementForm.evidence_no = ''
+  supplementDialog.value = true
+}
+
+async function submitSupplement() {
+  if (!supplementForm.reason.trim()) {
+    ElMessage.warning('请填写补单原因')
+    return
+  }
+  supplementing.value = true
+  try {
+    await http.post(
+      `/console/payments/${payment.value.id}/supplement`,
+      {
+        reason: supplementForm.reason.trim(),
+        evidence_no: supplementForm.evidence_no.trim(),
+      },
+      { timeout: 20000 },
+    )
+    ElMessage.success('补单成功，订单已确认收款')
+    supplementDialog.value = false
+    await load()
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  } finally {
+    supplementing.value = false
+  }
+}
+
 onMounted(() => { void load() })
 </script>
 
@@ -64,6 +110,7 @@ onMounted(() => { void load() })
         <template #description>{{ payment.description || '无订单说明' }} · {{ payment.merchant_name }} / {{ payment.app_name }}</template>
         <template #actions>
           <el-button @click="router.push('/console/payments')">返回支付订单</el-button>
+          <el-button v-if="payment.can_supplement" type="warning" @click="openSupplement">补单</el-button>
           <el-button v-if="payment.can_refund && remaining > 0" type="primary" @click="openRefund">发起退款</el-button>
         </template>
       </ConsolePageHeader>
@@ -187,6 +234,80 @@ onMounted(() => { void load() })
           </template>
         </el-table>
       </section>
+
+      <section class="console-card">
+        <div class="console-card__head"><div><h3>补单记录</h3><p>补单原因、凭证号与同步通知结果</p></div></div>
+        <el-table :data="payment.manual_completions || []" row-key="id">
+          <el-table-column label="时间" width="165">
+            <template #default="{ row }"><span class="console-muted">{{ fullDt(row.created_at) }}</span></template>
+          </el-table-column>
+          <el-table-column label="操作人" min-width="150">
+            <template #default="{ row }">
+              <span>{{ row.operator_display_name || row.operator_email || '—' }}</span>
+              <span v-if="row.operator_email && row.operator_display_name" class="console-cell-sub">{{ row.operator_email }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="原因" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.reason || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="凭证号" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }"><span class="console-mono">{{ row.evidence_no || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="结果" width="125">
+            <template #default="{ row }">
+              <el-tag :type="supplementTagType(row.outcome)" size="small">{{ supplementOutcome[row.outcome] || row.outcome }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="HTTP" width="75">
+            <template #default="{ row }"><span class="console-muted">{{ row.http_status ?? '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }"><span class="console-muted">{{ row.error_message || '—' }}</span></template>
+          </el-table-column>
+          <template #empty>
+            <div class="console-empty console-empty--small"><strong>暂无补单记录</strong><span>这笔订单还没有执行过补单。</span></div>
+          </template>
+        </el-table>
+      </section>
+
+      <el-dialog v-model="supplementDialog" title="补单" width="500px" class="console-dialog" :close-on-click-modal="false">
+        <el-alert
+          class="console-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="补单会立即向订单通知地址发送支付成功通知"
+          description="只有商户服务器返回 HTTP 2xx 且正文去空白后为 success，才会把订单置为已成功；通知失败不会改变订单状态。请确认已核实实际到账。"
+          style="margin-bottom: 14px"
+        />
+        <div class="console-detail-list" style="margin-bottom: 12px">
+          <div><span>平台订单号</span><b class="console-mono">{{ payment.order_no }}</b></div>
+          <div><span>商户订单号</span><b class="console-mono">{{ payment.merchant_order_no }}</b></div>
+          <div><span>实付金额</span><b>{{ money(payment.amount) }}</b></div>
+          <div><span>当前状态</span><b>{{ paymentStatus[payment.status] || payment.status }}</b></div>
+        </div>
+        <div class="console-form-grid" style="grid-template-columns: minmax(0, 1fr)">
+          <div class="console-form-item">
+            <label>补单原因（必填）</label>
+            <el-input
+              v-model="supplementForm.reason"
+              type="textarea"
+              :rows="3"
+              maxlength="300"
+              show-word-limit
+              placeholder="例如：用户已付款但监控端未上报，已核对到账记录"
+            />
+          </div>
+          <div class="console-form-item">
+            <label>凭证号 / 流水号（可选）</label>
+            <el-input v-model="supplementForm.evidence_no" maxlength="120" placeholder="例如：微信/支付宝交易流水号" />
+          </div>
+        </div>
+        <template #footer>
+          <el-button @click="supplementDialog = false">取消</el-button>
+          <el-button type="warning" :loading="supplementing" @click="submitSupplement">{{ supplementing ? '补单中…' : '确认补单' }}</el-button>
+        </template>
+      </el-dialog>
 
       <el-dialog v-model="refundDialog" title="发起退款" width="460px" class="console-dialog" :close-on-click-modal="false">
         <el-alert

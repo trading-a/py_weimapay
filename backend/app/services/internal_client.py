@@ -8,11 +8,20 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 
 
-def gateway_request(method: str, path: str, payload: dict | None = None) -> dict[str, Any]:
+def gateway_request(
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    *,
+    timeout: float = 5.0,
+) -> dict[str, Any]:
     settings = get_settings()
     url = settings.gateway_internal_url.rstrip("/") + path
     try:
-        with httpx.Client(timeout=httpx.Timeout(5.0, connect=2.0), trust_env=False) as client:
+        with httpx.Client(
+            timeout=httpx.Timeout(timeout, connect=min(2.0, timeout)),
+            trust_env=False,
+        ) as client:
             response = client.request(
                 method,
                 url,

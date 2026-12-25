@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,11 +20,14 @@ from app.core.errors import AppError, bad_request, conflict, not_found
 from app.core.timeutil import iso_utc, now_utc
 from app.models import (
     AppPublication,
+    ManualCompletion,
+    NotificationAttempt,
     NotificationJob,
     Payment,
     PaymentAttempt,
     Refund,
 )
+from app.services.notifications import deliver_notification_url
 from app.services.providers import get_provider
 from app.services.urls import validate_callback_url
 
@@ -35,6 +38,7 @@ ACTIVE_PAYMENT_STATUSES = {
     "closing",
 }
 PAYABLE_STATUSES = ACTIVE_PAYMENT_STATUSES | {"expired"}
+SUPPLEMENTABLE_STATUSES = ACTIVE_PAYMENT_STATUSES | {"expired"}
 SUCCESS_EVENT = "payment.succeeded"
 
 
@@ -737,6 +741,270 @@ def confirm_payment(
         payment.notify_acknowledged = True
     db.flush()
     return payment
+
+
+def _manual_completion_row(
+    *,
+    payment_id: int,
+    payment_public_id: str,
+    merchant_id: int,
+    app_id: int,
+    previous_status: str,
+    outcome: str,
+    reason: str,
+    evidence_no: str,
+    operator_user_id: int | None,
+    operator_email: str,
+    operator_display_name: str,
+    notification_job_id: int | None,
+    delivery: dict,
+    error_message: str = "",
+) -> ManualCompletion:
+    return ManualCompletion(
+        payment_id=payment_id,
+        payment_public_id=payment_public_id,
+        merchant_id=merchant_id,
+        app_id=app_id,
+        previous_status=previous_status,
+        outcome=outcome,
+        reason=(reason or "")[:300],
+        evidence_no=(evidence_no or "")[:120],
+        operator_user_id=operator_user_id,
+        operator_email=(operator_email or "")[:255],
+        operator_display_name=(operator_display_name or "")[:80],
+        notification_job_id=notification_job_id,
+        request_method=delivery.get("request_method", "GET"),
+        request_url=str(delivery.get("request_url", ""))[:800],
+        request_headers=json.dumps(delivery.get("request_headers", {}), ensure_ascii=False),
+        request_body=delivery.get("request_body", ""),
+        response_status=delivery.get("http_status"),
+        response_headers=json.dumps(delivery.get("response_headers", {}), ensure_ascii=False),
+        response_body=delivery.get("response_body", ""),
+        response_body_truncated=bool(delivery.get("response_body_truncated")),
+        duration_ms=int(delivery.get("duration_ms", 0) or 0),
+        error_message=(error_message or "")[:500],
+        created_at=delivery.get("finished_at") or now_utc(),
+    )
+
+
+def _record_synchronous_notification(
+    db: Session,
+    payment: Payment,
+    url: str,
+    delivery: dict,
+    now: datetime,
+) -> tuple[NotificationJob | None, bool]:
+    """把商户同步确认的通知写入通知任务/投递记录，避免 worker 再次发送。"""
+    job = db.scalar(
+        select(NotificationJob)
+        .where(NotificationJob.payment_id == payment.id)
+        .order_by(NotificationJob.id.desc())
+        .limit(1)
+    )
+    if job is not None and job.status == "delivered":
+        return job, False
+    if job is None:
+        job = NotificationJob(
+            event_id=new_token("evt_", 12),
+            event_type=SUCCESS_EVENT,
+            payment_id=payment.id,
+            merchant_id=payment.merchant_id,
+            app_id=payment.app_id,
+            request_url=url,
+            request_body="",
+            status="delivered",
+            attempts=1,
+            next_attempt_at=now,
+            lease_token=None,
+            lease_until=None,
+            last_http_status=delivery.get("http_status"),
+            last_error="",
+            last_attempt_at=now,
+            delivered_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(job)
+        db.flush()
+    else:
+        job.request_url = url
+        job.status = "delivered"
+        job.attempts = int(job.attempts or 0) + 1
+        job.lease_token = None
+        job.lease_until = None
+        job.last_http_status = delivery.get("http_status")
+        job.last_error = ""
+        job.last_attempt_at = now
+        job.delivered_at = now
+        job.updated_at = now
+        db.flush()
+    next_no = int(
+        db.scalar(
+            select(func.max(NotificationAttempt.attempt_no)).where(
+                NotificationAttempt.job_id == job.id
+            )
+        )
+        or 0
+    ) + 1
+    db.add(
+        NotificationAttempt(
+            job_id=job.id,
+            event_id=job.event_id,
+            attempt_no=next_no,
+            started_at=delivery.get("started_at") or now,
+            finished_at=delivery.get("finished_at") or now,
+            duration_ms=int(delivery.get("duration_ms", 0) or 0),
+            request_method=delivery.get("request_method", "GET"),
+            request_url=str(delivery.get("request_url", ""))[:800],
+            request_headers=json.dumps(
+                delivery.get("request_headers", {}), ensure_ascii=False
+            ),
+            request_body=delivery.get("request_body", ""),
+            response_status=delivery.get("http_status"),
+            response_headers=json.dumps(
+                delivery.get("response_headers", {}), ensure_ascii=False
+            ),
+            response_body=delivery.get("response_body", ""),
+            response_body_truncated=bool(delivery.get("response_body_truncated")),
+            success=True,
+            error_message="",
+            created_at=delivery.get("finished_at") or now,
+        )
+    )
+    db.flush()
+    return job, True
+
+
+def supplement_payment(
+    db: Session,
+    payment: Payment,
+    *,
+    reason: str,
+    evidence_no: str = "",
+    operator_user_id: int | None = None,
+    operator_email: str = "",
+    operator_display_name: str = "",
+) -> tuple[Payment, int | None]:
+    """商户控制台补单：同步通知商户成功后才确认支付。"""
+    db.refresh(payment)
+    if payment.status == "succeeded":
+        raise conflict("订单已成功，无需补单", "PAYMENT_ALREADY_PAID")
+    if payment.status not in SUPPLEMENTABLE_STATUSES:
+        raise conflict("当前支付状态不允许补单", "PAYMENT_STATE_CONFLICT")
+    if not payment.notify_url:
+        raise conflict("订单未配置通知地址，无法补单", "NOTIFY_URL_MISSING")
+    publication = db.get(AppPublication, payment.app_id)
+    if publication is None:
+        raise conflict("应用配置不可用", "PUBLICATION_UNAVAILABLE")
+    key = decrypt_secret(snapshot_of(publication).get("key_enc"))
+    url = callback_url(payment, publication, key)
+    if not url:
+        raise conflict("订单未配置通知地址，无法补单", "NOTIFY_URL_MISSING")
+
+    payment_id = payment.id
+    payment_public_id = payment.public_id
+    merchant_id = payment.merchant_id
+    app_id = payment.app_id
+    previous_status = payment.status
+
+    def completion_row(
+        outcome: str,
+        *,
+        notification_job_id: int | None = None,
+        error_message: str = "",
+    ) -> ManualCompletion:
+        return _manual_completion_row(
+            payment_id=payment_id,
+            payment_public_id=payment_public_id,
+            merchant_id=merchant_id,
+            app_id=app_id,
+            previous_status=previous_status,
+            outcome=outcome,
+            reason=reason,
+            evidence_no=evidence_no,
+            operator_user_id=operator_user_id,
+            operator_email=operator_email,
+            operator_display_name=operator_display_name,
+            notification_job_id=notification_job_id,
+            delivery=delivery,
+            error_message=error_message,
+        )
+
+    # 同步通知不能在数据库事务中执行；先结束只读查询事务。
+    db.rollback()
+    delivery = deliver_notification_url(url, connect_timeout=3.0, read_timeout=8.0)
+    if not delivery.get("ok"):
+        db.add(
+            completion_row(
+                "notification_failed",
+                error_message=str(delivery.get("error", ""))[:500],
+            )
+        )
+        db.commit()
+        raise conflict("商户通知失败，支付状态未变更", "SUPPLEMENT_NOTIFICATION_FAILED")
+
+    payment = db.get(Payment, payment_id)
+    if payment is None:
+        raise not_found("支付单不存在")
+    now = now_utc()
+
+    if payment.status == "succeeded":
+        job, _ = _record_synchronous_notification(db, payment, url, delivery, now)
+        if not payment.notify_acknowledged:
+            payment.notify_acknowledged = True
+            payment.version += 1
+            payment.updated_at = now
+        db.add(
+            completion_row(
+                "already_succeeded",
+                notification_job_id=job.id if job else None,
+                error_message="订单已由其他路径确认成功",
+            )
+        )
+        db.commit()
+        return payment, job.id if job else None
+
+    if payment.status not in SUPPLEMENTABLE_STATUSES:
+        db.add(
+            completion_row(
+                "state_conflict",
+                error_message=f"当前支付状态：{payment.status}",
+            )
+        )
+        db.commit()
+        raise conflict("当前支付状态不允许补单", "PAYMENT_STATE_CONFLICT")
+
+    try:
+        payment = confirm_payment(
+            db,
+            payment,
+            provider_transaction_id=f"manual:{operator_user_id or 'unknown'}"[:120],
+        )
+        job, recorded = _record_synchronous_notification(db, payment, url, delivery, now)
+        if not payment.notify_acknowledged:
+            payment.notify_acknowledged = True
+            payment.version += 1
+            payment.updated_at = now
+        db.add(
+            completion_row(
+                "succeeded" if recorded else "already_succeeded",
+                notification_job_id=job.id if job else None,
+                error_message="" if recorded else "订单已由其他路径确认成功",
+            )
+        )
+        db.commit()
+        db.refresh(payment)
+        return payment, job.id if job else None
+    except AppError as exc:
+        db.rollback()
+        db.add(
+            completion_row(
+                "state_conflict",
+                error_message=str(exc)[:500],
+            )
+        )
+        db.commit()
+        raise
 
 
 def close_payment(db: Session, payment: Payment) -> Payment:

@@ -24,6 +24,7 @@ from app.models import (
     AuditLog,
     BrowserSession,
     ChannelAccount,
+    ManualCompletion,
     Merchant,
     MerchantApp,
     NotificationAttempt,
@@ -53,6 +54,7 @@ from app.services.monitor_config import build_monitor_config
 from app.services.notifications import redact_notification_url
 from app.services.payments import (
     ACTIVE_PAYMENT_STATUSES,
+    SUPPLEMENTABLE_STATUSES,
     serialize_attempt,
     serialize_payment,
     serialize_refund,
@@ -103,6 +105,23 @@ def _enrich_refund(db: Session, refund: Refund, payment: Payment | None = None) 
     data["app_public_id"] = app.public_id if app else None
     data["app_name"] = app.name if app else "未知应用"
     return data
+
+
+def _manual_completion_view(row: ManualCompletion) -> dict:
+    return {
+        "id": row.id,
+        "created_at": iso_utc(row.created_at),
+        "operator_user_id": row.operator_user_id,
+        "operator_email": row.operator_email,
+        "operator_display_name": row.operator_display_name,
+        "previous_status": row.previous_status,
+        "outcome": row.outcome,
+        "reason": row.reason,
+        "evidence_no": row.evidence_no,
+        "notification_job_id": row.notification_job_id,
+        "http_status": row.response_status,
+        "error_message": row.error_message,
+    }
 
 
 def _job_view(
@@ -779,6 +798,13 @@ def payment_detail(
             .order_by(NotificationJob.id.desc())
         )
     )
+    completions = list(
+        db.scalars(
+            select(ManualCompletion)
+            .where(ManualCompletion.payment_id == payment.id)
+            .order_by(ManualCompletion.id.desc())
+        )
+    )
     app_ids = {job.app_id for job in jobs}
     job_apps = (
         {
@@ -794,8 +820,15 @@ def payment_detail(
     data["notifications"] = [
         _job_view(j, payment, job_apps.get(j.app_id)) for j in jobs
     ]
+    data["manual_completions"] = [_manual_completion_view(row) for row in completions]
     data["can_refund"] = payment.status == "succeeded" and (
         "platform:refunds:create" in ctx.permissions if ctx.is_platform else True
+    )
+    data["can_supplement"] = (
+        ctx.merchant_id is not None
+        and payment.merchant_id == ctx.merchant_id
+        and payment.status in SUPPLEMENTABLE_STATUSES
+        and bool(payment.notify_url)
     )
     return {"payment": data}
 
@@ -871,6 +904,65 @@ def refund_payment(
     data = result.get("data") or {}
     data["payment_id"] = payment.public_id
     return {"refund": data}
+
+
+@router.post("/payments/{payment_id}/supplement")
+def supplement_payment_route(
+    payment_id: int,
+    payload: dict,
+    request: Request,
+    ctx: AuthContext = Depends(csrf_auth),
+    db: Session = Depends(get_db),
+):
+    require_active_merchant(ctx)
+    payment = _scoped_payment(db, ctx, payment_id)
+    raw_reason = payload.get("reason")
+    reason = raw_reason.strip() if isinstance(raw_reason, str) else ""
+    if not reason or len(reason) > 300:
+        raise bad_request("补单原因不能为空且不能超过 300 个字符")
+    raw_evidence = payload.get("evidence_no")
+    if raw_evidence is not None and not isinstance(raw_evidence, str):
+        raise bad_request("凭证号格式不正确")
+    evidence_no = (raw_evidence or "").strip()
+    if len(evidence_no) > 120:
+        raise bad_request("凭证号不能超过 120 个字符")
+    payment_public_id = payment.public_id
+    merchant_id = payment.merchant_id
+    app_id = payment.app_id
+    amount = payment.amount
+    previous_status = payment.status
+    result = gateway_request(
+        "POST",
+        f"/internal/v1/payments/{payment_public_id}/supplement",
+        {
+            "reason": reason,
+            "evidence_no": evidence_no,
+            "operator_user_id": ctx.user.id,
+            "operator_email": ctx.user.email,
+            "operator_display_name": ctx.user.display_name,
+        },
+        timeout=15,
+    )
+    add_audit(
+        db,
+        action="payment.supplement",
+        actor_user_id=ctx.user.id,
+        merchant_id=merchant_id,
+        app_id=app_id,
+        target_type="payment",
+        target_id=payment_public_id,
+        detail=(
+            f"previous_status={previous_status};amount={amount};reason={reason};"
+            f"evidence_no={evidence_no};operator={ctx.user.email}"
+        ),
+        request=request,
+    )
+    db.commit()
+    data = result.get("data") or {}
+    return {
+        "payment": data.get("payment"),
+        "notification_job_id": data.get("notification_job_id"),
+    }
 
 
 @router.get("/notifications")

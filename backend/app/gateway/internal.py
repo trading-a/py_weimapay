@@ -13,7 +13,9 @@ from app.services.notifications import resend_notification
 from app.services.payments import (
     create_refund,
     payment_by_public_id,
+    serialize_payment,
     serialize_refund,
+    supplement_payment,
 )
 
 router = APIRouter(prefix="/internal/v1")
@@ -53,6 +55,59 @@ def internal_refund(
         db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return {"data": serialize_refund(refund)}
+
+
+@router.post("/payments/{payment_id}/supplement", dependencies=[Depends(verify_service)])
+def internal_supplement(
+    payment_id: str,
+    payload: dict,
+    db: Session = Depends(get_db),
+):
+    try:
+        payment = payment_by_public_id(db, payment_id)
+    except AppError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+
+    raw_reason = payload.get("reason")
+    reason = raw_reason.strip() if isinstance(raw_reason, str) else ""
+    if not reason or len(reason) > 300:
+        raise HTTPException(status_code=400, detail="补单原因不能为空且不能超过 300 个字符")
+    raw_evidence = payload.get("evidence_no")
+    if raw_evidence is not None and not isinstance(raw_evidence, str):
+        raise HTTPException(status_code=400, detail="凭证号格式不正确")
+    evidence_no = (raw_evidence or "").strip()
+    if len(evidence_no) > 120:
+        raise HTTPException(status_code=400, detail="凭证号不能超过 120 个字符")
+    operator_user_id = payload.get("operator_user_id")
+    if operator_user_id is not None and (
+        isinstance(operator_user_id, bool) or not isinstance(operator_user_id, int)
+    ):
+        raise HTTPException(status_code=400, detail="操作人信息不正确")
+    operator_email = payload.get("operator_email") or ""
+    operator_display_name = payload.get("operator_display_name") or ""
+    if not isinstance(operator_email, str) or len(operator_email) > 255:
+        raise HTTPException(status_code=400, detail="操作人邮箱格式不正确")
+    if not isinstance(operator_display_name, str) or len(operator_display_name) > 80:
+        raise HTTPException(status_code=400, detail="操作人姓名格式不正确")
+
+    try:
+        payment, job_id = supplement_payment(
+            db,
+            payment,
+            reason=reason,
+            evidence_no=evidence_no,
+            operator_user_id=operator_user_id,
+            operator_email=operator_email.strip(),
+            operator_display_name=operator_display_name.strip(),
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {
+        "data": {
+            "payment": serialize_payment(payment),
+            "notification_job_id": job_id,
+        }
+    }
 
 
 @router.post("/notifications/{job_id}/resend", dependencies=[Depends(verify_service)])

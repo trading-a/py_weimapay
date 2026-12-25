@@ -104,8 +104,13 @@ def _capture_response(outcome: dict, response: httpx.Response, ok: bool) -> None
         outcome["error"] = "商户未返回 success"
 
 
-def _attempt_delivery(db: Session, job: NotificationJob) -> dict:
-    """执行一次投递，返回完整结果和已脱敏的请求/响应包。"""
+def deliver_notification_url(
+    url: str,
+    *,
+    connect_timeout: float = 5.0,
+    read_timeout: float = 10.0,
+) -> dict:
+    """执行一次通知请求，返回完整结果和已脱敏的请求/响应包。"""
     started_at = now_utc()
     started_perf = time.perf_counter()
     outcome: dict = {
@@ -113,7 +118,7 @@ def _attempt_delivery(db: Session, job: NotificationJob) -> dict:
         "http_status": None,
         "error": "",
         "request_method": "GET",
-        "request_url": redact_notification_url(job.request_url),
+        "request_url": redact_notification_url(url),
         "request_headers": {},
         "request_body": "",
         "response_headers": {},
@@ -121,12 +126,17 @@ def _attempt_delivery(db: Session, job: NotificationJob) -> dict:
         "response_body_truncated": False,
     }
     try:
-        assert_outbound_resolves_public(job.request_url)
-        timeout = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
+        assert_outbound_resolves_public(url)
+        timeout = httpx.Timeout(
+            connect=connect_timeout,
+            read=read_timeout,
+            write=connect_timeout,
+            pool=connect_timeout,
+        )
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
             headers = {"User-Agent": "Weimapay/1.0"}
             outcome["request_headers"] = headers
-            response = client.get(job.request_url, headers=headers)
+            response = client.get(url, headers=headers)
             ok = 200 <= response.status_code < 300 and response.text.strip() == "success"
             outcome["error"] = "" if ok else "商户未返回 success"
             _capture_response(outcome, response, ok)
@@ -140,6 +150,10 @@ def _attempt_delivery(db: Session, job: NotificationJob) -> dict:
         outcome["finished_at"] = finished_at
         outcome["duration_ms"] = max(0, int((time.perf_counter() - started_perf) * 1000))
     return outcome
+
+
+def _attempt_delivery(db: Session, job: NotificationJob) -> dict:
+    return deliver_notification_url(job.request_url)
 
 
 def record_notification_attempt(

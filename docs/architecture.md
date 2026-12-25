@@ -30,9 +30,10 @@
 
 ## AppPush 与异步通知监控
 
-- 移动收款监控端调用网关 `/appPush`（`id`、`t`、`type`、`price`、`sign`），网关用通信密钥验签并校验时间窗口，按应用、渠道、实付金额查找进行中且当前尝试 provider 为 `personal_qr` 的支付单，确认成功后创建商户异步通知任务。为兼容 APK，`t` 同时接受 10 位 Unix 秒和 13 位 Unix 毫秒，验签使用原始字符串；`/appHeart` 为只验签、校时和回应的入口，不参与支付确认。`successOrder` 不开放。
+- 移动收款监控端调用网关 `/appPush`（`id`、`t`、`type`、`price`、`sign`），网关用通信密钥验签并校验时间窗口，按应用、渠道、实付金额查找进行中且当前尝试 provider 为 `personal_qr` 的支付单，确认成功后创建商户异步通知任务。为兼容 APK，`t` 同时接受 10 位 Unix 秒和 13 位 Unix 毫秒，验签使用原始字符串；`/appHeart` 为只验签、校时和回应的入口，不参与支付确认。旧平台 `successOrder` 不开放，补单走商户控制台的受控接口。
 - 每一条 `/appPush` 请求都写入 `pay_app_push_logs`：验签失败、时间戳失败、无匹配订单、参数错误、支付状态冲突和异常也保存请求头、参数、原始请求体、响应包、来源 IP 和耗时；成功记录还关联支付单和通知任务。通信密钥不出现在请求数据包中。
 - worker 每次实际投递商户异步通知都写入 `pay_notification_attempts`：请求方法/脱敏 URL/请求头/请求体、响应状态/响应头/响应体（最多 4096 字符）、耗时、确认成功与否和错误信息。通知必须返回 HTTP 2xx 且正文去空白后严格等于 `success`。
+- 商户控制台补单（`/api/console/payments/{id}/supplement` → 网关 `/internal/v1/payments/{id}/supplement`）：仅当前商户归属账号在自己的商户工作空间内可发起；只允许 `pending` / `requires_action` / `processing` / `closing` / `expired` 且已配置 `notifyUrl` 的支付单。网关在数据库事务外同步向 `notifyUrl` 发送与正常通知相同的带签名 GET，只有 HTTP 2xx 且正文去空白后为 `success` 才通过 `confirm_payment` 置为成功，并把本次同步通知记录为已送达；通知失败不改变支付状态。每次尝试写入 `pay_manual_completions`（原因必填、凭证号可选、操作人、请求/响应摘要），成功补单另写业务审计 `payment.supplement`。
 - 公开接口文档说明 `budpay.apk` 的作用、监控端配置方式和完整流程，下载中心提供监控端、屏幕常亮工具和 PHP 接入示例三个文件；AppPush 的签名计算和内部处理协议仍只存放在 `platform_admin/docs/`，通过平台管理员 JWT + `payment:app_push:docs` 权限接口提供，不向商户或公众发布。
 
 ## 支付一致性
@@ -98,6 +99,6 @@
 - 正式渠道适配器与凭据、渠道对账、沙箱认证；`personal_qr` 仅是商户个人码 + 监控端确认的兼容模式。
 - 邮件验证/找回密码的实际发送；平台管理员强制 MFA。
 - 注册、登录、查询等接口的分布式限流和验证码/反滥用。
-- 渠道对账文件导入与人工异常处理工作台（当前已有状态/退款/通知查看和任务重试）。
+- 渠道对账文件导入与平台侧人工异常处理工作台（当前已有状态/退款/通知查看、任务重试和商户端补单）。
 - PostgreSQL 在本机没有服务，只做了 SQL 编译测试；需在 PostgreSQL 环境运行完整集成测试。
 - 更细的主密钥在线轮换、备份自动化、监控告警和压力测试（应用通信密钥已支持控制台查看和轮换）。

@@ -382,6 +382,41 @@ class AppPushLog(GatewayBase):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
 
 
+class ManualCompletion(GatewayBase):
+    """商户控制台补单的每次尝试及同步通知结果。"""
+
+    __tablename__ = "pay_manual_completions"
+    __table_args__ = (
+        Index("ix_manual_completion_payment", "payment_id", "created_at"),
+        Index("ix_manual_completion_merchant", "merchant_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    payment_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    payment_public_id: Mapped[str] = mapped_column(String(48), nullable=False)
+    merchant_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    app_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    previous_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    evidence_no: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    operator_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    operator_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    operator_display_name: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    notification_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    request_method: Mapped[str] = mapped_column(String(8), default="GET", nullable=False)
+    request_url: Mapped[str] = mapped_column(String(800), default="", nullable=False)
+    request_headers: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    request_body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_headers: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    response_body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    response_body_truncated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+
+
 ALL_CONTROL_TABLES = [
     "ctl_users",
     "ctl_merchants",
@@ -401,6 +436,7 @@ ALL_GATEWAY_TABLES = [
     "pay_notification_jobs",
     "pay_notification_attempts",
     "pay_app_push_logs",
+    "pay_manual_completions",
 ]
 
 
