@@ -133,6 +133,6 @@ cd .\platform_admin\frontend; npm run typecheck; npm run build   # build 会先�
 - `backend/app/cli.py` 子命令：`init-db`、`worker`、`worker-once`、`seed-dev`、`backfill-default-apps [--apply]`、`assign-unowned-qrcodes --map QR=APP [--apply]`（默认预览，加 `--apply` 才写入）。
 - 配置来自 `backend/.env`（以及 `platform_admin/backend/.env`，本地从 backend 复制），环境变量前缀为 `WM_*`（`app/core/config.py`）；生产启动校验会拒绝默认开发值并要求 HTTPS/安全 Cookie，除非显式设置 `WM_ALLOW_INSECURE_HTTP`。
 - 全新开发库初始化顺序：先 `bin/migrate`，再 `seed-dev`；平台员工库运行 `bin/platform-admin init`（同时幂等同步菜单和内置系统参数）。
-- `WM_DOCS_DIR` / `WM_DOWNLOADS_DIR` 默认指向仓库 `docs/` 和 `downloads/`；`downloads/` 中的文件必须保持字节不变（下载中心展示校验和，不重新打包）。
+- `WM_DOCS_DIR` / `WM_DOWNLOADS_DIR` 默认指向仓库 `docs/` 和 `downloads/`；`downloads/` 中的 `budpay.apk`、`屏幕永亮.apk` 必须保持字节不变，`demo.zip` 由 `examples/php-demo/` 通过 `scripts/build_demo_zip.py` 构建（下载中心展示校验和）。
 - 平台后台的 `py-admin-framework` 已刻意删除公告/客户示例、部门管理、字典管理、数据权限范围等模块，不要重新引入。业务权限只按 RBAC 权限码判断。
 - 本仓库提交信息使用中文（例如 `fix: 修复 ...`）。

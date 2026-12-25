@@ -47,8 +47,8 @@ DOWNLOADS = (
         filename="demo.zip",
         title="PHP 通用支付插件",
         kind="接入示例",
-        description="PHP 充值页、下单、同步返回和异步通知示例，供接入参考。",
-        version="接入示例",
+        description="PHP 8 接入示例：创建订单、异步通知、主动查询、返回页和幂等入账，默认 SQLite/PDO。",
+        version="2.0",
         media_type="application/zip",
     ),
 )
@@ -99,9 +99,10 @@ def download_file(filename: str):
     path = _path(asset) if asset is not None else None
     if asset is None or path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="下载文件不存在")
+    cache_control = "no-cache" if asset.filename == "demo.zip" else "public, max-age=3600"
     return FileResponse(
         path,
         media_type=asset.media_type,
         filename=asset.filename,
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": cache_control},
     )

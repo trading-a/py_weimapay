@@ -21,3 +21,8 @@ runtime/
 platform_admin/frontend/dist/
 platform_admin/frontend/.vite/
 platform_admin/backend/config.local.yaml
+
+# PHP 示例需要保留空数据目录和 Apache 访问限制文件
+!examples/php-demo/data/
+!examples/php-demo/data/.gitkeep
+!examples/php-demo/data/.htaccess

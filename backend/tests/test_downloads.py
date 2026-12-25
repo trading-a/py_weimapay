@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import zipfile
 from pathlib import Path
 
 from app.core.config import get_settings
@@ -14,8 +15,8 @@ EXPECTED = {
         "type": "application/vnd.android.package-archive",
     },
     "demo.zip": {
-        "sha256": "cb4658ba12170eadfc704b9324eb02b38dcfc8c048824da446dc3e3604f15b5f",
-        "size": 229526,
+        "sha256": "c3b15ccb784dda3f0b2cf9f08199d808b687792d8c7abd33e4365964d4d8b951",
+        "size": 16007,
         "type": "application/zip",
     },
     "屏幕永亮.apk": {
@@ -45,11 +46,46 @@ def test_download_manifest_and_files_are_unchanged(management):
         assert downloaded.content == path.read_bytes()
         assert downloaded.headers["content-type"].startswith(expected["type"])
         assert downloaded.headers["content-disposition"].startswith("attachment;")
-        assert "max-age=3600" in downloaded.headers["cache-control"]
+        if item["filename"] == "demo.zip":
+            assert "no-cache" in downloaded.headers["cache-control"]
+        else:
+            assert "max-age=3600" in downloaded.headers["cache-control"]
 
         head = management.head(item["url"])
         assert head.status_code == 200
         assert head.content == b""
+
+
+def test_php_demo_archive_is_current_and_contains_no_old_secrets():
+    path = ROOT / "downloads" / "demo.zip"
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        assert all(name.startswith("weimapay-php-demo/") for name in names)
+        assert "weimapay-php-demo/config.php" in names
+        assert "weimapay-php-demo/create.php" in names
+        assert "weimapay-php-demo/notify.php" in names
+        assert "weimapay-php-demo/return.php" in names
+        assert "weimapay-php-demo/status.php" in names
+        assert "weimapay-php-demo/database/schema.sql" in names
+        assert not any(name.endswith((".sqlite", ".db", ".log")) for name in names)
+        text = "\n".join(
+            archive.read(name).decode("utf-8")
+            for name in names
+            if not name.endswith("/")
+        )
+    assert "/pay/createOrder" in text
+    assert "/pay/getOrder" in text
+    assert "getenv('WEIMAPAY_KEY')" in text
+    assert "hash_equals" in text
+    for old in (
+        "pay.eawz.cn",
+        "baidu.com",
+        "90biqb8l4ky8t130s492g0on4ke5",
+        "mysqli_connect",
+        "if (ture)",
+        "demo/demo/",
+    ):
+        assert old not in text, old
 
 
 def test_download_route_rejects_unknown_or_traversal_names(management):
