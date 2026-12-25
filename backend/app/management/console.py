@@ -1026,7 +1026,7 @@ def resend(
     job = db.get(NotificationJob, job_id)
     if job is None or (not ctx.is_platform and job.merchant_id != ctx.merchant_id):
         raise not_found("通知任务不存在")
-    gateway_request("POST", f"/internal/v1/notifications/{job.id}/resend")
+    result = gateway_request("POST", f"/internal/v1/notifications/{job.id}/resend")
     add_audit(
         db,
         action="notification.resend",
@@ -1037,7 +1037,8 @@ def resend(
         target_id=str(job.id),
     )
     db.commit()
-    return {"ok": True}
+    data = result.get("data") or {}
+    return {"ok": True, "status": data.get("status")}
 
 
 @router.get("/app-push")

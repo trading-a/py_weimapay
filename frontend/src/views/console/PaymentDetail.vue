@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../../api/http'
 import ConsolePageHeader from '../../components/ConsolePageHeader.vue'
 import { cents, channelName, dt, eventLabel, fullDt, money, notifyStatus, paymentStatus, refundStatus, statusTagType } from '../../utils/format'
@@ -17,6 +17,7 @@ const form = reactive({ amount: '', reason: '' })
 const supplementDialog = ref(false)
 const supplementing = ref(false)
 const supplementForm = reactive({ reason: '', evidence_no: '' })
+const resendingId = ref<number | null>(null)
 const supplementOutcome: Record<string, string> = {
   succeeded: '补单成功',
   notification_failed: '通知失败',
@@ -65,6 +66,26 @@ async function submitRefund() {
     ElMessage.error((e as Error).message)
   } finally {
     refunding.value = false
+  }
+}
+
+async function resendNotification(item: any) {
+  try {
+    await ElMessageBox.confirm(
+      `将向 ${payment.value?.app_name || '订单通知地址'} 重新发送“${eventLabel(item.event_type)}”通知，是否继续？`,
+      '确认重发通知',
+      { type: 'warning', customClass: 'console-message-box' },
+    )
+  } catch { return }
+  resendingId.value = item.id
+  try {
+    const res = await http.post(`/console/notifications/${item.id}/resend`) as any
+    ElMessage.success(res?.status === 'pending' ? '已重新排入通知队列' : '通知正在处理中，无需重复操作')
+    await load()
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  } finally {
+    resendingId.value = null
   }
 }
 
@@ -206,6 +227,16 @@ onMounted(() => { void load() })
 
       <section class="console-card">
         <div class="console-card__head"><div><h3>商户通知</h3><p>通知失败不会改变已收款状态</p></div></div>
+        <el-alert
+          v-if="payment.status === 'succeeded' && !payment.notify_acknowledged"
+          class="console-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="订单已确认收款，但商户通知尚未确认"
+          description="请等待系统自动重试，或在下方“商户通知”中对失败/已送达的通知重新发送；已收款订单无需补单。"
+          style="margin-bottom: 12px"
+        />
         <el-table :data="payment.notifications" row-key="id">
           <el-table-column label="事件" min-width="175">
             <template #default="{ row }">
@@ -226,8 +257,22 @@ onMounted(() => { void load() })
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="送达时间" width="165">
-            <template #default="{ row }"><span class="console-muted">{{ dt(row.delivered_at) }}</span></template>
+          <el-table-column label="送达 / 下次尝试" width="175">
+            <template #default="{ row }">
+              <span class="console-muted">{{ row.delivered_at ? dt(row.delivered_at) : (row.next_attempt_at ? '下次 ' + dt(row.next_attempt_at) : '—') }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="110" align="center">
+            <template #default="{ row }">
+              <el-button
+                v-if="['failed', 'delivered'].includes(row.status)"
+                link
+                type="primary"
+                :loading="resendingId === row.id"
+                @click="resendNotification(row)"
+              >{{ row.status === 'delivered' ? '重新发送' : '重试' }}</el-button>
+              <span v-else class="console-muted">{{ row.status === 'retrying' ? '等待重试' : '等待投递' }}</span>
+            </template>
           </el-table-column>
           <template #empty>
             <div class="console-empty console-empty--small"><strong>还没有通知记录</strong><span>这笔订单没有登记通知地址，或尚未成功收款。</span></div>

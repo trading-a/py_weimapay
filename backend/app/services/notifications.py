@@ -278,6 +278,9 @@ def resend_notification(db: Session, job: NotificationJob) -> NotificationJob:
     job.lease_token = None
     job.lease_until = None
     job.last_error = ""
+    job.last_http_status = None
+    job.last_attempt_at = None
+    job.delivered_at = None
     job.updated_at = now
     db.flush()
     return job

@@ -33,6 +33,7 @@
 - 移动收款监控端调用网关 `/appPush`（`id`、`t`、`type`、`price`、`sign`），网关用通信密钥验签并校验时间窗口，按应用、渠道、实付金额查找进行中且当前尝试 provider 为 `personal_qr` 的支付单，确认成功后创建商户异步通知任务。为兼容 APK，`t` 同时接受 10 位 Unix 秒和 13 位 Unix 毫秒，验签使用原始字符串；`/appHeart` 为只验签、校时和回应的入口，不参与支付确认。旧平台 `successOrder` 不开放，补单走商户控制台的受控接口。
 - 每一条 `/appPush` 请求都写入 `pay_app_push_logs`：验签失败、时间戳失败、无匹配订单、参数错误、支付状态冲突和异常也保存请求头、参数、原始请求体、响应包、来源 IP 和耗时；成功记录还关联支付单和通知任务。通信密钥不出现在请求数据包中。
 - worker 每次实际投递商户异步通知都写入 `pay_notification_attempts`：请求方法/脱敏 URL/请求头/请求体、响应状态/响应头/响应体（最多 4096 字符）、耗时、确认成功与否和错误信息。通知必须返回 HTTP 2xx 且正文去空白后严格等于 `success`。
+- 通知重发（商户控制台支付单详情与通知记录页、平台后台异步通知监控）只允许 `failed` / `delivered` 任务：重置为 `pending`、清空旧送达时间、最近 HTTP 状态、最近尝试时间和错误信息后重新排入队列；`pending` / `retrying` / `delivering` 由 worker 自动处理，不重复入队。重发不改变支付状态、金额或统计；`state=2` 表示已确认收款但通知未确认，应重发通知而不是补单。
 - 商户控制台补单（`/api/console/payments/{id}/supplement` → 网关 `/internal/v1/payments/{id}/supplement`）：仅当前商户归属账号在自己的商户工作空间内可发起；只允许 `pending` / `requires_action` / `processing` / `closing` / `expired` 且已配置 `notifyUrl` 的支付单。网关在数据库事务外同步向 `notifyUrl` 发送与正常通知相同的带签名 GET，只有 HTTP 2xx 且正文去空白后为 `success` 才通过 `confirm_payment` 置为成功，并把本次同步通知记录为已送达；通知失败不改变支付状态。每次尝试写入 `pay_manual_completions`（原因必填、凭证号可选、操作人、请求/响应摘要），成功补单另写业务审计 `payment.supplement`。
 - 公开接口文档说明 `budpay.apk` 的作用、监控端配置方式和完整流程，下载中心提供监控端、屏幕常亮工具和 PHP 接入示例三个文件；AppPush 的签名计算和内部处理协议仍只存放在 `platform_admin/docs/`，通过平台管理员 JWT + `payment:app_push:docs` 权限接口提供，不向商户或公众发布。
 

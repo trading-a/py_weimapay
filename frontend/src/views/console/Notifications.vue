@@ -50,8 +50,8 @@ async function resend(item: any) {
   } catch { return }
   resendingId.value = item.id
   try {
-    await http.post(`/console/notifications/${item.id}/resend`)
-    ElMessage.success('已安排重新发送')
+    const res = await http.post(`/console/notifications/${item.id}/resend`) as any
+    ElMessage.success(res?.status === 'pending' ? '已重新排入通知队列' : '通知正在处理中，无需重复操作')
     await load()
   } catch (e) {
     ElMessage.error((e as Error).message)
