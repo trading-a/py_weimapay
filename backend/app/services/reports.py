@@ -44,12 +44,12 @@ def overview(
         db.scalars(payment_query.where(Payment.status == "succeeded").order_by(Payment.paid_at))
     )
     paid_amount = 0
-    fee_amount = 0
+    commission_amount = 0
     paid_count = 0
     for payment in payments:
         paid_amount += payment.amount
         paid_count += 1
-        fee_amount += payment.fee_amount or 0
+        commission_amount += payment.commission_amount or 0
         key = local_day(payment.paid_at)
         if key in daily:
             daily[key]["paid_amount"] += payment.amount
@@ -103,7 +103,7 @@ def overview(
             "refund_amount": refund_amount,
             "refund_count": len(refunds),
             "net_amount": paid_amount - refund_amount,
-            "fee_amount": fee_amount,
+            "commission_amount": commission_amount,
             "created_count": created_count,
         },
         "daily": list(daily.values()),
@@ -143,7 +143,7 @@ def statistics(
             "paid_count": 0,
             "refund_amount": 0,
             "refund_count": 0,
-            "fee_amount": 0,
+            "commission_amount": 0,
         }
         for key in day_keys
     }
@@ -187,7 +187,7 @@ def statistics(
         "paid_count": 0,
         "refund_amount": 0,
         "refund_count": 0,
-        "fee_amount": 0,
+        "commission_amount": 0,
     }
     paid_total = 0
     fee_total = 0
@@ -204,7 +204,7 @@ def statistics(
                 "paid_count": 0,
                 "refund_amount": 0,
                 "refund_count": 0,
-                "fee_amount": 0,
+                "commission_amount": 0,
                 "_trend": [0] * len(day_keys),
                 "_latest_key": None,
                 "_latest_snapshot_name": "",
@@ -222,12 +222,12 @@ def statistics(
 
     for payment in paid_rows:
         paid_total += payment.amount
-        fee_total += payment.fee_amount or 0
+        fee_total += payment.commission_amount or 0
         key = local_day(payment.paid_at)
         if key in daily:
             daily[key]["paid_amount"] += payment.amount
             daily[key]["paid_count"] += 1
-            daily[key]["fee_amount"] += payment.fee_amount or 0
+            daily[key]["commission_amount"] += payment.commission_amount or 0
         channel_key = payment.channel or "unknown"
         bucket = channel_map.setdefault(
             channel_key, {"channel": channel_key, "paid_amount": 0, "paid_count": 0}
@@ -262,7 +262,7 @@ def statistics(
             qr = qr_bucket(qr_id)
             qr["paid_amount"] += payment.amount
             qr["paid_count"] += 1
-            qr["fee_amount"] += payment.fee_amount or 0
+            qr["commission_amount"] += payment.commission_amount or 0
             qr["channel"] = payment.channel or qr["channel"]
             remember_snapshot(qr, payment)
             if key in day_index:
@@ -270,7 +270,7 @@ def statistics(
         else:
             qr_other["paid_amount"] += payment.amount
             qr_other["paid_count"] += 1
-            qr_other["fee_amount"] += payment.fee_amount or 0
+            qr_other["commission_amount"] += payment.commission_amount or 0
 
     refund_rows = list(
         db.execute(
@@ -444,7 +444,7 @@ def statistics(
             "refund_amount": refund_total,
             "refund_count": len(refund_rows),
             "net_amount": paid_total - refund_total,
-            "fee_amount": fee_total,
+            "commission_amount": fee_total,
             "average_ticket": paid_total // paid_count if paid_count else 0,
             "created_count": len(created_rows),
         },

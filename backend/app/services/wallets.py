@@ -14,12 +14,16 @@ BILL_RECHARGE = "recharge"
 BILL_ADMIN_RECHARGE = "admin_recharge"
 BILL_ADMIN_GIFT = "admin_gift"
 BILL_SYSTEM_GIFT = "system_gift"
+BILL_COMMISSION = "commission"
+BILL_COMMISSION_REFUND = "commission_refund"
 
 BILL_LABELS = {
     BILL_RECHARGE: "在线充值",
     BILL_ADMIN_RECHARGE: "管理员充值",
     BILL_ADMIN_GIFT: "管理员赠送",
     BILL_SYSTEM_GIFT: "系统赠送",
+    BILL_COMMISSION: "佣金扣费",
+    BILL_COMMISSION_REFUND: "佣金退回",
 }
 
 
@@ -60,11 +64,19 @@ def _ensure_wallet(db: Session, merchant_id: int) -> MerchantWallet:
         return existing
 
 
-def _credit(
+def _wallet_for_update(db: Session, merchant_id: int) -> MerchantWallet | None:
+    return db.scalar(
+        select(MerchantWallet)
+        .where(MerchantWallet.merchant_id == merchant_id)
+        .with_for_update()
+    )
+
+
+def _apply_entry(
     db: Session,
     *,
     merchant_id: int,
-    amount: int,
+    delta: int,
     bill_type: str,
     idempotency_key: str,
     payment: Payment | None = None,
@@ -74,16 +86,18 @@ def _credit(
     operator_name: str = "",
     reason: str = "",
 ) -> WalletLedger:
-    if amount <= 0:
-        raise bad_request("入账金额必须大于零")
+    if delta == 0:
+        raise bad_request("变动金额不能为零")
     existing = db.scalar(
         select(WalletLedger).where(WalletLedger.idempotency_key == idempotency_key)
     )
     if existing is not None:
         return existing
-    wallet = _ensure_wallet(db, merchant_id)
-    db.refresh(wallet)
-    new_balance = int(wallet.balance) + amount
+    _ensure_wallet(db, merchant_id)
+    wallet = _wallet_for_update(db, merchant_id)
+    if wallet is None:
+        wallet = _ensure_wallet(db, merchant_id)
+    new_balance = int(wallet.balance) + delta
     now = now_utc()
     try:
         with db.begin_nested():
@@ -106,7 +120,7 @@ def _credit(
                 public_id=new_token("bill_", 14),
                 merchant_id=merchant_id,
                 bill_type=bill_type,
-                amount=amount,
+                amount=delta,
                 balance_after=new_balance,
                 currency=payment.currency if payment is not None else "CNY",
                 payment_id=payment.id if payment is not None else None,
@@ -134,10 +148,10 @@ def _credit(
 def credit_online_recharge(db: Session, payment: Payment) -> WalletLedger:
     if not payment.beneficiary_merchant_id:
         raise conflict("充值单缺少目标商户", "RECHARGE_BENEFICIARY_MISSING")
-    return _credit(
+    return _apply_entry(
         db,
         merchant_id=payment.beneficiary_merchant_id,
-        amount=payment.amount,
+        delta=payment.amount,
         bill_type=BILL_RECHARGE,
         idempotency_key=f"recharge:{payment.public_id}",
         payment=payment,
@@ -162,10 +176,10 @@ def credit_admin(
         raise bad_request("入账类型不正确")
     if amount <= 0:
         raise bad_request("金额必须大于零")
-    return _credit(
+    return _apply_entry(
         db,
         merchant_id=merchant_id,
-        amount=amount,
+        delta=amount,
         bill_type=bill_type,
         idempotency_key=idempotency_key,
         evidence_no=evidence_no,
@@ -181,10 +195,10 @@ def grant_initial_gift(db: Session, merchant: Merchant) -> WalletLedger | None:
     amount = initial_gift_amount_cents(db)
     entry = None
     if amount > 0:
-        entry = _credit(
+        entry = _apply_entry(
             db,
             merchant_id=merchant.id,
-            amount=amount,
+            delta=amount,
             bill_type=BILL_SYSTEM_GIFT,
             idempotency_key=f"initial_gift:{merchant.public_id}",
             reason="新商户初始赠送",
@@ -192,6 +206,42 @@ def grant_initial_gift(db: Session, merchant: Merchant) -> WalletLedger | None:
     merchant.initial_gift_state = "granted"
     db.flush()
     return entry
+
+
+def debit_commission(db: Session, payment: Payment, amount: int) -> WalletLedger | None:
+    if amount <= 0:
+        return None
+    return _apply_entry(
+        db,
+        merchant_id=payment.merchant_id,
+        delta=-amount,
+        bill_type=BILL_COMMISSION,
+        idempotency_key=f"commission:{payment.public_id}",
+        payment=payment,
+        reference_no=payment.order_no,
+        reason=f"订单佣金 {payment.order_no}",
+    )
+
+
+def credit_commission_refund(
+    db: Session,
+    payment: Payment,
+    *,
+    refund_public_id: str,
+    amount: int,
+) -> WalletLedger | None:
+    if amount <= 0:
+        return None
+    return _apply_entry(
+        db,
+        merchant_id=payment.merchant_id,
+        delta=amount,
+        bill_type=BILL_COMMISSION_REFUND,
+        idempotency_key=f"commission_refund:{refund_public_id}",
+        payment=payment,
+        reference_no=payment.order_no,
+        reason=f"退款退回佣金 {refund_public_id}",
+    )
 
 
 def serialize_ledger(entry: WalletLedger) -> dict:

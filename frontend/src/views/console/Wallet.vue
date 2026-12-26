@@ -9,6 +9,7 @@ import { dt, fullDt, money, paymentStatus, statusTagType } from '../../utils/for
 const wallet = ref<any>({
   balance: 0,
   merchant_name: '',
+  commission_rate_bps: 0,
   recharge: { available: false, unavailable_reason: '', preset_amounts: [], custom_amount_enabled: false, channels: [] },
 })
 const loading = ref(true)
@@ -33,7 +34,10 @@ const billTypes = [
   { value: 'admin_recharge', label: '管理员充值' },
   { value: 'admin_gift', label: '管理员赠送' },
   { value: 'system_gift', label: '系统赠送' },
+  { value: 'commission', label: '佣金扣费' },
+  { value: 'commission_refund', label: '佣金退回' },
 ]
+const inArrears = computed(() => Number(wallet.value.balance || 0) < 0)
 const rechargeConfig = computed(() => wallet.value.recharge || {})
 const channels = computed(() => rechargeConfig.value.channels || [])
 const presets = computed(() => rechargeConfig.value.preset_amounts || [])
@@ -162,11 +166,21 @@ onUnmounted(() => {
       description="充值款进入当前商户的预付款账户；每个商户单独记账，切换商户后查看各自账户。"
     />
 
+    <el-alert
+      v-if="inArrears"
+      type="error"
+      :closable="false"
+      show-icon
+      title="预付款余额为负，新建支付订单将被拒绝"
+      description="请先充值；已有的待支付订单仍会确认成功并继续扣减佣金。"
+      style="margin-bottom: 14px"
+    />
+
     <section class="console-card wallet-summary" v-loading="loading">
       <div>
         <span class="wallet-label">{{ wallet.merchant_name || '当前商户' }}账户余额</span>
-        <strong class="wallet-balance">{{ money(wallet.balance) }}</strong>
-        <span class="wallet-hint">在线充值、管理员充值和赠送都会记入账户变动记录</span>
+        <strong class="wallet-balance" :class="{ negative: inArrears }">{{ money(wallet.balance) }}</strong>
+        <span class="wallet-hint">当前平台佣金费率：{{ ((wallet.commission_rate_bps || 0) / 100).toFixed(2) }}%；在线充值、管理员充值和赠送都会记入账户变动记录</span>
       </div>
       <div class="wallet-actions">
         <el-button @click="refreshAll">刷新</el-button>
@@ -233,14 +247,14 @@ onUnmounted(() => {
     <section class="console-card">
       <div class="wallet-section-head">
         <h3>账户变动记录</h3>
-        <el-select v-model="billType" style="width: 140px" @change="searchLedger">
+        <el-select v-model="billType" placeholder="全部类型" style="width: 140px" @change="searchLedger">
           <el-option v-for="item in billTypes" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </div>
       <el-table :data="ledger" size="small" empty-text="暂无变动记录">
         <el-table-column label="时间" width="150"><template #default="{ row }">{{ fullDt(row.created_at) }}</template></el-table-column>
         <el-table-column label="类型" width="110"><template #default="{ row }"><el-tag size="small" type="info">{{ row.bill_label }}</el-tag></template></el-table-column>
-        <el-table-column label="金额" width="120" align="right"><template #default="{ row }"><span class="amount-plus">+{{ money(row.amount) }}</span></template></el-table-column>
+        <el-table-column label="金额" width="120" align="right"><template #default="{ row }"><span :class="row.amount >= 0 ? 'amount-plus' : 'amount-minus'">{{ row.amount >= 0 ? '+' : '-' }}{{ money(Math.abs(row.amount)) }}</span></template></el-table-column>
         <el-table-column label="余额" width="120" align="right"><template #default="{ row }">{{ money(row.balance_after) }}</template></el-table-column>
         <el-table-column label="关联单号" min-width="150"><template #default="{ row }">{{ row.reference_no || row.evidence_no || '—' }}</template></el-table-column>
         <el-table-column label="操作人" width="100"><template #default="{ row }">{{ row.operator_name || '—' }}</template></el-table-column>
@@ -255,6 +269,7 @@ onUnmounted(() => {
 .wallet-summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 20px; margin-bottom: 16px; }
 .wallet-label { display: block; color: #6b7280; font-size: 13px; }
 .wallet-balance { display: block; font-size: 34px; line-height: 1.3; margin: 4px 0; }
+.wallet-balance.negative { color: #dc2626; }
 .wallet-hint { color: #6b7280; font-size: 12px; }
 .wallet-actions { display: flex; gap: 8px; }
 .console-card { margin-bottom: 16px; }
@@ -264,5 +279,6 @@ onUnmounted(() => {
 .wallet-custom, .wallet-submit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .wallet-selected { margin-left: auto; font-weight: 600; }
 .amount-plus { color: #16a34a; }
+.amount-minus { color: #dc2626; }
 .muted { color: #9ca3af; }
 </style>

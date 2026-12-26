@@ -102,6 +102,7 @@ def data():
         )
         merchant.status = "active"
         merchant.approved_at = now_utc()
+        merchant.commission_rate_bps = 0
         db.flush()
         app, secrets_out = create_app(
             db,

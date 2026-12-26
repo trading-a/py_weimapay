@@ -112,6 +112,7 @@ def test_tenant_isolation_on_payment_detail(management, gateway, data):
             merchant = db.get(Merchant, merchant_id)
             merchant.status = "active"
             merchant.approved_at = now_utc()
+            merchant.commission_rate_bps = 0
             db.commit()
         finally:
             db.close()

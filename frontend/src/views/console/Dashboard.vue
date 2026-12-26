@@ -180,9 +180,9 @@ const scope = useScopedLoader(load)
           <div class="console-metric__sub">成功收款减退款</div>
         </div>
         <div class="console-metric console-metric--warning">
-          <div class="console-metric__label">手续费（估算）</div>
-          <div class="console-metric__value">{{ money(data.totals.fee_amount) }}</div>
-          <div class="console-metric__sub">按成功收款时的费率计算</div>
+          <div class="console-metric__label">平台佣金</div>
+          <div class="console-metric__value">{{ money(data.totals.commission_amount) }}</div>
+          <div class="console-metric__sub">按成功收款时的佣金费率从预付款账户扣除</div>
         </div>
       </div>
 

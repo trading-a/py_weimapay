@@ -6,8 +6,9 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.core.timeutil import now_utc
-from app.models import AppPublication, MerchantApp, Payment, QrCode
+from app.models import AppPublication, Merchant, MerchantApp, Payment, QrCode
 from app.services.control import publish_app
+from app.services.wallets import BILL_ADMIN_RECHARGE, credit_admin
 from app.services.payments import (
     confirm_payment,
     create_payment,
@@ -15,6 +16,29 @@ from app.services.payments import (
     start_attempt,
 )
 from conftest import enable_personal_qr, login
+
+
+def _enable_commission(data, rate=50):
+    db = SessionLocal()
+    try:
+        merchant = db.get(Merchant, data["merchant_id"])
+        assert merchant is not None
+        merchant.commission_rate_bps = rate
+        app = db.get(MerchantApp, data["app_id"])
+        assert app is not None
+        publish_app(db, app)
+        credit_admin(
+            db,
+            merchant_id=merchant.id,
+            amount=100000,
+            bill_type=BILL_ADMIN_RECHARGE,
+            idempotency_key=f"stat-fund:{merchant.public_id}",
+            operator_name="测试",
+            reason="统计测试资金",
+        )
+        db.commit()
+    finally:
+        db.close()
 
 
 def _payment(db, publication, order_no, amount, channel, *, paid=True, created_at=None):
@@ -47,6 +71,7 @@ def _payment(db, publication, order_no, amount, channel, *, paid=True, created_a
 
 
 def test_statistics_trends_channels_status_and_filters(management, data):
+    _enable_commission(data)
     db = SessionLocal()
     try:
         publication = db.get(AppPublication, data["app_id"])
@@ -78,7 +103,7 @@ def test_statistics_trends_channels_status_and_filters(management, data):
     assert stats["totals"]["refund_amount"] == 300
     assert stats["totals"]["refund_count"] == 1
     assert stats["totals"]["net_amount"] == 3200
-    assert stats["totals"]["fee_amount"] == 18
+    assert stats["totals"]["commission_amount"] == 18
     assert stats["totals"]["created_count"] == 4
     assert stats["totals"]["average_ticket"] == 1166
     assert len(stats["daily"]) == 30
@@ -137,6 +162,7 @@ def _qr_payment(db, publication, order_no, amount, qr_id, qr_name, *, refund=0):
 
 
 def test_statistics_by_qrcode_names_refunds_other_and_idle(management, data):
+    _enable_commission(data)
     qr_a = enable_personal_qr(data, name="前台收款码", content="wxp://stats-a")
     qr_b = enable_personal_qr(data, name="后厨收款码", content="wxp://stats-b")
     qr_c = enable_personal_qr(data, name="闲置码", content="wxp://stats-c")
@@ -190,7 +216,7 @@ def test_statistics_by_qrcode_names_refunds_other_and_idle(management, data):
     assert qa["qrcode_status"] == "active"
     assert qa["paid_amount"] == 3000 and qa["paid_count"] == 2
     assert qa["refund_amount"] == 300 and qa["refund_count"] == 1
-    assert qa["net_amount"] == 2700 and qa["fee_amount"] == 15
+    assert qa["net_amount"] == 2700 and qa["commission_amount"] == 15
     assert qa["average_ticket"] == 1500 and qa["share_bps"] == 6000
     assert len(qa["trend"]) == 30 and sum(qa["trend"]) == 3000
 

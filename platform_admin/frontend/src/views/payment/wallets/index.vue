@@ -19,6 +19,8 @@ const billTypes = [
   { value: 'admin_recharge', label: '管理员充值' },
   { value: 'admin_gift', label: '管理员赠送' },
   { value: 'system_gift', label: '系统赠送' },
+  { value: 'commission', label: '佣金扣费' },
+  { value: 'commission_refund', label: '佣金退回' },
 ]
 
 async function load() {
@@ -126,7 +128,8 @@ onMounted(load)
           <template #default="{ row }">{{ row.owner_display_name || '—' }}<div class="sub">{{ row.owner_email || '—' }}</div></template>
         </el-table-column>
         <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag :type="tagType(row.status)">{{ merchantStatus[row.status] || row.status }}</el-tag></template></el-table-column>
-        <el-table-column label="账户余额" width="130" align="right"><template #default="{ row }"><b>{{ money(row.balance) }}</b></template></el-table-column>
+        <el-table-column label="平台佣金费率" width="120"><template #default="{ row }">{{ ((row.commission_rate_bps || 0) / 100).toFixed(2) }}%</template></el-table-column>
+        <el-table-column label="账户余额" width="130" align="right"><template #default="{ row }"><b :class="{ negative: row.balance < 0 }">{{ money(row.balance) }}</b></template></el-table-column>
         <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link @click="openLedger(row)">变动记录</el-button>
@@ -145,7 +148,7 @@ onMounted(load)
       <el-table :data="drawer.items" v-loading="drawer.loading" size="small" empty-text="暂无变动记录">
         <el-table-column label="时间" width="150"><template #default="{ row }">{{ dateTime(row.created_at) }}</template></el-table-column>
         <el-table-column label="类型" width="100"><template #default="{ row }"><el-tag size="small" type="info">{{ row.bill_label }}</el-tag></template></el-table-column>
-        <el-table-column label="金额" width="100" align="right"><template #default="{ row }">+{{ money(row.amount) }}</template></el-table-column>
+        <el-table-column label="金额" width="100" align="right"><template #default="{ row }"><span :class="row.amount >= 0 ? 'amount-plus' : 'amount-minus'">{{ row.amount >= 0 ? '+' : '-' }}{{ money(Math.abs(row.amount)) }}</span></template></el-table-column>
         <el-table-column label="余额" width="100" align="right"><template #default="{ row }">{{ money(row.balance_after) }}</template></el-table-column>
         <el-table-column label="操作人" width="100"><template #default="{ row }">{{ row.operator_name || '—' }}</template></el-table-column>
         <el-table-column label="说明" min-width="160"><template #default="{ row }">{{ row.reason || '—' }}<div v-if="row.reference_no || row.evidence_no" class="sub">{{ row.reference_no || row.evidence_no }}</div></template></el-table-column>
@@ -177,5 +180,7 @@ onMounted(load)
 <style scoped>
 .drawer-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .drawer-head b { font-size: 24px; }
+.negative, .amount-minus { color: #dc2626; }
+.amount-plus { color: #16a34a; }
 .sub { font-size: 11px; color: #939c96; margin-top: 3px; }
 </style>

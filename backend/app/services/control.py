@@ -25,7 +25,7 @@ from app.models import (
     QrCode,
     User,
 )
-from app.services.system_configs import get_platform_features
+from app.services.system_configs import commission_default_rate_bps, get_platform_features
 from app.services.urls import normalize_domains, parse_list, validate_callback_url
 
 
@@ -49,6 +49,7 @@ def create_merchant(
     contact_name: str = "",
     contact_phone: str = "",
     remark: str = "",
+    commission_rate_bps: int | None = None,
 ) -> Merchant:
     name = (name or "").strip()
     if not name or len(name) > 100:
@@ -56,6 +57,13 @@ def create_merchant(
     user = db.get(User, owner_user_id)
     if user is None:
         raise not_found("用户不存在")
+    rate = (
+        int(commission_rate_bps)
+        if commission_rate_bps is not None
+        else commission_default_rate_bps(db)
+    )
+    if rate < 0 or rate > 5000:
+        raise bad_request("佣金费率必须在 0 到 5000 基点之间")
     merchant = Merchant(
         public_id=new_token("mch_", 10),
         name=name,
@@ -66,6 +74,7 @@ def create_merchant(
         status="pending",
         owner_user_id=owner_user_id,
         initial_gift_state="pending",
+        commission_rate_bps=rate,
     )
     db.add(merchant)
     db.flush()
@@ -85,6 +94,7 @@ def serialize_merchant(merchant: Merchant) -> dict:
         "review_reason": merchant.review_reason,
         "approved_at": iso_utc(merchant.approved_at),
         "initial_gift_state": merchant.initial_gift_state,
+        "commission_rate_bps": merchant.commission_rate_bps,
         "created_at": iso_utc(merchant.created_at),
     }
 
@@ -205,6 +215,7 @@ def publish_app(db: Session, app: MerchantApp) -> AppPublication:
         "allowed_query_ips": parse_list(app.allowed_query_ips),
         "allowed_channels": [c.code for c in selected_channels],
         "fee_bps": app.fee_bps,
+        "commission_rate_bps": merchant.commission_rate_bps,
         "timeout_minutes": app.timeout_minutes,
         "channels": [
             {

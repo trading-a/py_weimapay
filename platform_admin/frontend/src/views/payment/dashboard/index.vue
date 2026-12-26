@@ -38,9 +38,9 @@
           <small>{{ data.totals.refund_count }} 笔退款</small>
         </div>
         <div class="stat-card">
-          <span>平台费用</span>
-          <strong>{{ money(data.totals.fee_amount) }}</strong>
-          <small>按成功收款时的费率快照</small>
+          <span>平台佣金</span>
+          <strong>{{ money(data.totals.commission_amount) }}</strong>
+          <small>按成功收款时的佣金费率从预付款账户扣除</small>
         </div>
       </div>
 

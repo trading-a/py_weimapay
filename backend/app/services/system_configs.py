@@ -20,6 +20,7 @@ _FALSE_VALUES = {"false", "0"}
 MERCHANT_REGISTRATION_KEY = "merchant.registration.enabled"
 APP_CREATION_KEY = "app.creation.enabled"
 WALLET_INITIAL_GIFT_KEY = "wallet.initial_gift_amount"
+COMMISSION_DEFAULT_RATE_KEY = "commission.default_rate"
 
 BUILTIN_CONFIGS: tuple[dict[str, str], ...] = (
     {
@@ -45,6 +46,14 @@ BUILTIN_CONFIGS: tuple[dict[str, str], ...] = (
         "config_group": "wallet",
         "value_type": "string",
         "remark": "单位元；新商户首次审核通过时发放一次，0 表示不发放",
+    },
+    {
+        "name": "默认平台佣金费率",
+        "config_key": COMMISSION_DEFAULT_RATE_KEY,
+        "config_value": "0.02",
+        "config_group": "commission",
+        "value_type": "string",
+        "remark": "比例格式，0.02 表示 2%；仅用于新创建商户，已有商户不随此参数变化",
     },
 )
 
@@ -140,14 +149,22 @@ def _validate_value(value_type: str, value: str | None) -> None:
 
 
 def _validate_business_value(key: str, value: str | None) -> None:
-    if key != WALLET_INITIAL_GIFT_KEY or value is None:
+    if value is None:
         return
-    try:
-        amount = Decimal(value.strip())
-        if amount < 0 or amount > Decimal("100000") or amount.as_tuple().exponent < -2:
-            raise ValueError
-    except (InvalidOperation, ValueError) as exc:
-        raise bad_request("初始赠送金额必须在 0 到 100000 元之间，最多 2 位小数") from exc
+    if key == WALLET_INITIAL_GIFT_KEY:
+        try:
+            amount = Decimal(value.strip())
+            if amount < 0 or amount > Decimal("100000") or amount.as_tuple().exponent < -2:
+                raise ValueError
+        except (InvalidOperation, ValueError) as exc:
+            raise bad_request("初始赠送金额必须在 0 到 100000 元之间，最多 2 位小数") from exc
+    elif key == COMMISSION_DEFAULT_RATE_KEY:
+        try:
+            rate = Decimal(value.strip())
+            if rate < 0 or rate > Decimal("0.5") or rate.as_tuple().exponent < -4:
+                raise ValueError
+        except (InvalidOperation, ValueError) as exc:
+            raise bad_request("默认佣金费率必须在 0 到 0.5 之间，最多 4 位小数") from exc
 
 
 def list_configs(
@@ -276,6 +293,21 @@ def get_bool_config(db: Session, key: str, default: bool = True) -> bool:
     if value in _FALSE_VALUES:
         return False
     return default
+
+
+def commission_default_rate_bps(db: Session) -> int:
+    raw = db.scalar(
+        select(SystemConfig.config_value).where(
+            SystemConfig.config_key == COMMISSION_DEFAULT_RATE_KEY
+        )
+    )
+    try:
+        rate = Decimal((raw if raw is not None else "0.02").strip())
+        if not rate.is_finite() or rate < 0 or rate > Decimal("0.5"):
+            return 200
+    except (InvalidOperation, AttributeError):
+        return 200
+    return int((rate * Decimal(10000)).to_integral_value())
 
 
 def initial_gift_amount_cents(db: Session) -> int:

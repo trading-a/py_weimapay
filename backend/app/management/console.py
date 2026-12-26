@@ -1271,6 +1271,7 @@ def wallet_overview(
         "merchant_name": ctx.merchant.name if ctx.merchant else "",
         "balance": wallet_balance(db, merchant_id),
         "currency": "CNY",
+        "commission_rate_bps": ctx.merchant.commission_rate_bps if ctx.merchant else 0,
         "recharge": {
             "available": available,
             "unavailable_reason": reason,

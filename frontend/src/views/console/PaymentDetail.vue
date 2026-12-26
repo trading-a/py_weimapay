@@ -148,7 +148,7 @@ onMounted(() => { void load() })
           <div><span>商户订单号</span><b class="console-mono">{{ payment.merchant_order_no }}</b></div>
           <div><span>创建时间</span><b>{{ fullDt(payment.created_at) }}</b></div>
           <div v-if="payment.paid_at"><span>支付时间</span><b>{{ fullDt(payment.paid_at) }}</b></div>
-          <div><span>费用</span><b>{{ payment.fee_amount == null ? '支付成功后确认' : money(payment.fee_amount) }}</b></div>
+          <div><span>平台佣金</span><b>{{ payment.commission_amount == null ? '支付成功后确认' : money(payment.commission_amount) }}<template v-if="payment.commission_rate_bps != null">（{{ (payment.commission_rate_bps / 100).toFixed(2) }}%）</template></b></div>
         </div>
       </section>
 
@@ -176,7 +176,8 @@ onMounted(() => { void load() })
               <div><span>处理中退款</span><b>{{ money(payment.refund_pending_amount) }}</b></div>
               <div><span>可退余额</span><b style="color: var(--console-primary)">{{ money(remaining) }}</b></div>
               <div><span>通知确认</span><b>{{ payment.notify_acknowledged ? '已确认' : (payment.paid_at ? '等待确认' : '尚未到账') }}</b></div>
-              <div><span>平台费用</span><b>{{ payment.fee_amount == null ? '—' : money(payment.fee_amount) }}</b></div>
+              <div><span>平台佣金</span><b>{{ payment.commission_amount == null ? '—' : money(payment.commission_amount) }}<template v-if="payment.commission_rate_bps != null">（费率 {{ (payment.commission_rate_bps / 100).toFixed(2) }}%）</template></b></div>
+              <div><span>已退佣金</span><b>{{ money(payment.commission_refunded_amount) }}</b></div>
             </div>
           </section>
           <section class="console-card">

@@ -466,6 +466,44 @@ def merchants(
     return _page(items, total, page, page_size)
 
 
+@router.patch("/merchants/{merchant_id}/commission-rate", summary="修改商户佣金费率")
+@operation_log(module="商户管理", action="修改佣金费率", perm_code="payment:merchant:rate")
+def update_commission_rate(
+    request: Request,
+    merchant_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:merchant:rate")),
+):
+    merchant = db.get(Merchant, merchant_id)
+    if merchant is None:
+        raise NotFoundError("商户不存在")
+    raw = payload.get("commission_rate_bps")
+    if isinstance(raw, bool):
+        raise BusinessError("佣金费率不正确")
+    try:
+        rate = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise BusinessError("佣金费率不正确") from exc
+    if rate < 0 or rate > 5000:
+        raise BusinessError("佣金费率必须在 0 到 5000 基点之间")
+    old = merchant.commission_rate_bps
+    merchant.commission_rate_bps = rate
+    republish_merchant(db, merchant.id)
+    _audit(
+        db,
+        auth,
+        "merchant.commission_rate",
+        merchant_id=merchant.id,
+        target_type="merchant",
+        target_id=merchant.public_id,
+        detail=f"{old} -> {rate} bps",
+        request=request,
+    )
+    db.commit()
+    return success(serialize_merchant(merchant), "佣金费率已更新")
+
+
 @router.post("/merchants/{merchant_id}/approve", summary="审核通过商户")
 @operation_log(module="商户管理", action="审核通过商户", perm_code="payment:merchant:review")
 def approve_merchant(

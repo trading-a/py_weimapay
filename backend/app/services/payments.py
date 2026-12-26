@@ -30,7 +30,12 @@ from app.models import (
 from app.services.notifications import deliver_notification_url
 from app.services.providers import get_provider
 from app.services.urls import validate_callback_url
-from app.services.wallets import credit_online_recharge
+from app.services.wallets import (
+    credit_commission_refund,
+    credit_online_recharge,
+    debit_commission,
+    wallet_balance,
+)
 
 ACTIVE_PAYMENT_STATUSES = {
     "pending",
@@ -158,6 +163,16 @@ def create_payment(
     )
     if existing:
         raise conflict("商户订单号已存在", "ORDER_NO_EXISTS")
+    commission_rate_bps = (
+        int(snap.get("commission_rate_bps", 0)) if business_type == "payment" else 0
+    )
+    if business_type == "payment":
+        expected_commission = fee_for(amount, commission_rate_bps)
+        balance = wallet_balance(db, publication.merchant_id)
+        if balance < 0 or (
+            expected_commission > 0 and balance < expected_commission
+        ):
+            raise conflict("预付款余额不足，请先充值", "INSUFFICIENT_PREPAID_BALANCE")
     if business_type == "recharge":
         notify_url = ""
         return_url = ""
@@ -195,6 +210,8 @@ def create_payment(
         return_url=return_url,
         extra_data=extra_data,
         fee_bps=int(snap.get("fee_bps", 0)),
+        commission_rate_bps=commission_rate_bps,
+        commission_refunded_amount=0,
         version=0,
         expires_at=now + timedelta(seconds=expires_in),
         created_at=now,
@@ -401,6 +418,9 @@ def serialize_payment(payment: Payment) -> dict:
         "qrcode_name": payment.qrcode_name,
         "qr_mode": payment.qr_mode,
         "fee_amount": payment.fee_amount,
+        "commission_rate_bps": payment.commission_rate_bps,
+        "commission_amount": payment.commission_amount,
+        "commission_refunded_amount": payment.commission_refunded_amount,
         "business_type": payment.business_type,
         "beneficiary_merchant_id": payment.beneficiary_merchant_id,
         "beneficiary_merchant_name": _beneficiary_name(payment),
@@ -804,6 +824,11 @@ def confirm_payment(
     now = now_utc()
     fee = fee_for(payment.amount, payment.fee_bps)
     is_recharge = payment.business_type == "recharge"
+    commission = (
+        0
+        if is_recharge
+        else fee_for(payment.order_amount, payment.commission_rate_bps)
+    )
     updated = db.execute(
         update(Payment)
         .where(
@@ -818,6 +843,7 @@ def confirm_payment(
             finalized_at=now,
             updated_at=now,
             fee_amount=fee,
+            commission_amount=commission,
             notify_acknowledged=is_recharge or not bool(payment.notify_url),
             version=payment.version + 1,
         )
@@ -848,6 +874,7 @@ def confirm_payment(
         credit_online_recharge(db, payment)
         db.flush()
         return payment
+    debit_commission(db, payment, commission)
     publication = db.get(AppPublication, payment.app_id)
     if publication is None:
         raise conflict("应用配置不可用")
@@ -1425,6 +1452,17 @@ def create_refund(
     return refund
 
 
+def _refund_commission_target(
+    commission_amount: int, cumulative_refunded: int, paid_amount: int
+) -> int:
+    if commission_amount <= 0 or cumulative_refunded <= 0 or paid_amount <= 0:
+        return 0
+    target = (2 * commission_amount * cumulative_refunded + paid_amount) // (
+        2 * paid_amount
+    )
+    return min(commission_amount, target)
+
+
 def complete_refund(
     db: Session,
     refund: Refund,
@@ -1447,6 +1485,21 @@ def complete_refund(
         payment.version += 1
         refund.status = "succeeded"
         refund.provider_refund_id = provider_refund_id
+        if payment.business_type != "recharge" and payment.commission_amount:
+            target_refund = _refund_commission_target(
+                int(payment.commission_amount),
+                payment.refunded_amount,
+                payment.amount,
+            )
+            delta = target_refund - int(payment.commission_refunded_amount or 0)
+            if delta > 0:
+                credit_commission_refund(
+                    db,
+                    payment,
+                    refund_public_id=refund.public_id,
+                    amount=delta,
+                )
+                payment.commission_refunded_amount = target_refund
     else:
         payment.refund_pending_amount -= refund.amount
         payment.updated_at = now

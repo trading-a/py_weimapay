@@ -24,6 +24,7 @@ from app.services.control import (
     create_merchant,
     publish_app,
 )
+from app.services.wallets import BILL_ADMIN_RECHARGE, credit_admin
 from app.services.payments import (
     close_payment,
     confirm_payment,
@@ -146,6 +147,15 @@ def seed_dev() -> None:
             publish_app(db, app)
             db.commit()
 
+        credit_admin(
+            db,
+            merchant_id=merchant.id,
+            amount=100000,
+            bill_type=BILL_ADMIN_RECHARGE,
+            idempotency_key=f"seed_dev:{merchant.public_id}",
+            operator_name="系统演示",
+            reason="开发演示资金",
+        )
         publication = db.get(AppPublication, app.id)
         if db.scalar(select(func.count(Payment.id)).where(Payment.app_id == app.id)) == 0:
             rng = random.Random(20261223)

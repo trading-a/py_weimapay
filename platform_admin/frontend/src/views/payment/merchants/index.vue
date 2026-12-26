@@ -27,20 +27,35 @@
           <template #default="{ row }"><el-tag :type="tagType(row.status)">{{ merchantStatus[row.status] || row.status }}</el-tag></template>
         </el-table-column>
         <el-table-column prop="apps_count" label="应用数" width="80" align="center" />
+        <el-table-column label="平台佣金费率" width="120">
+          <template #default="{ row }">{{ ((row.commission_rate_bps || 0) / 100).toFixed(2) }}%</template>
+        </el-table-column>
         <el-table-column label="申请 / 审核" width="180"><template #default="{ row }">{{ dateTime(row.created_at) }}<div class="sub">审核 {{ dateTime(row.approved_at) }}</div></template></el-table-column>
         <el-table-column label="说明" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.review_reason || row.remark || '—' }}</template></el-table-column>
         <el-table-column label="经营数据" width="100" fixed="right">
           <template #default="{ row }"><router-link :to="{ path: '/payment/statistics', query: { merchant_id: String(row.id) } }" style="color: #287052">查看</router-link></template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="操作" width="170" fixed="right">
           <template #default="{ row }">
             <el-button v-if="row.status !== 'active'" type="primary" link @click="openReview(row, 'approve')">{{ row.status === 'pending' ? '审核通过' : '重新启用' }}</el-button>
             <el-button v-else type="danger" link @click="openReview(row, 'suspend')">暂停</el-button>
+            <el-button type="primary" link @click="openRate(row)">费率</el-button>
           </template>
         </el-table-column>
       </el-table>
       <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next" style="margin-top: 14px; justify-content: flex-end" @current-change="load" />
     </div>
+
+    <el-dialog v-model="rateDialog.visible" title="修改平台佣金费率" width="420px">
+      <el-form label-position="top">
+        <el-form-item label="商户">{{ rateDialog.target?.name }}</el-form-item>
+        <el-form-item label="佣金费率（%）">
+          <el-input-number v-model="rateDialog.percent" :min="0" :max="50" :precision="2" :step="0.1" style="width: 100%" />
+          <div class="sub">只影响之后创建的订单，已有订单按创建时快照计算。</div>
+        </el-form-item>
+      </el-form>
+      <template #footer><el-button @click="rateDialog.visible = false">取消</el-button><el-button type="primary" :loading="rateDialog.saving" @click="submitRate">保存</el-button></template>
+    </el-dialog>
 
     <el-dialog v-model="dialog.visible" :title="dialog.mode === 'approve' ? '通过商户审核' : '暂停商户'" width="460px">
       <el-alert v-if="dialog.mode === 'approve'" type="info" :closable="false" title="启用后，该商户名下已发布的应用可以创建支付单。若商户尚无任何应用，将自动创建普通应用“默认收款应用”。" />
@@ -71,6 +86,7 @@ const pageSize = 20
 const loading = ref(false)
 const filters = reactive({ q: '', status: '' })
 const dialog = reactive<any>({ visible: false, mode: 'approve', target: null, reason: '', saving: false })
+const rateDialog = reactive<any>({ visible: false, target: null, percent: 0, saving: false })
 
 async function load() {
   loading.value = true
@@ -99,6 +115,20 @@ async function submitReview() {
     dialog.visible = false
     await load()
   } catch (e) { ElMessage.error((e as Error).message) } finally { dialog.saving = false }
+}
+function openRate(row: any) {
+  Object.assign(rateDialog, { visible: true, target: row, percent: Number(((row.commission_rate_bps || 0) / 100).toFixed(2)), saving: false })
+}
+async function submitRate() {
+  rateDialog.saving = true
+  try {
+    await http.patch(`/payment-admin/merchants/${rateDialog.target.id}/commission-rate`, {
+      commission_rate_bps: Math.round(Number(rateDialog.percent) * 100),
+    })
+    ElMessage.success('平台佣金费率已更新')
+    rateDialog.visible = false
+    await load()
+  } catch (e) { ElMessage.error((e as Error).message) } finally { rateDialog.saving = false }
 }
 onMounted(load)
 </script>

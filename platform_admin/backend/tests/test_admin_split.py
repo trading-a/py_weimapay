@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
@@ -1096,6 +1097,7 @@ def _new_owner_and_merchant(db, label: str):
     db.add(owner)
     db.flush()
     merchant = create_merchant(db, name=f"{label}-{suffix}", owner_user_id=owner.id)
+    merchant.commission_rate_bps = 0
     return owner, merchant
 
 
@@ -1660,3 +1662,36 @@ def test_approval_grants_initial_gift_once(admin_client, env):
         headers=headers,
     )
     assert wallet.json()["data"]["total"] == 1
+
+
+def test_update_commission_rate_republishes_merchant_apps(admin_client, env):
+    headers = _admin_login(admin_client)
+    with SessionLocal() as db:
+        _owner, merchant = _new_owner_and_merchant(db, "rate")
+        merchant.status = "active"
+        db.commit()
+        app, _ = create_app(
+            db,
+            merchant.id,
+            {"name": "费率应用", "allowed_channels": ["wechat_qr"]},
+        )
+        db.commit()
+        merchant_id = merchant.id
+        app_id = app.id
+    response = admin_client.patch(
+        f"/api/v1/payment-admin/merchants/{merchant_id}/commission-rate",
+        json={"commission_rate_bps": 150},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["commission_rate_bps"] == 150
+    with SessionLocal() as db:
+        publication = db.get(AppPublication, app_id)
+        assert publication is not None
+        assert json.loads(publication.snapshot)["commission_rate_bps"] == 150
+    invalid = admin_client.patch(
+        f"/api/v1/payment-admin/merchants/{merchant_id}/commission-rate",
+        json={"commission_rate_bps": 6000},
+        headers=headers,
+    )
+    assert invalid.status_code == 400

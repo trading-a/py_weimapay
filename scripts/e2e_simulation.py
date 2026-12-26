@@ -456,14 +456,14 @@ def run(database_url: str) -> dict:
             assert item["status"] == "succeeded"
             payment_id = item["id"]
             detail = mgmt.get(f"/api/console/payments/{payment_id}").json()["payment"]
-            assert detail["amount"] == 1000 and detail["fee_amount"] == 4
+            assert detail["amount"] == 1000 and detail["commission_amount"] == 20
             assert detail["order_amount"] == 1000
             assert detail["qrcode_public_id"] and detail["qrcode_name"] == "E2E收款码"
             assert detail["qr_mode"] == "any"
             assert detail["notifications"][0]["status"] == "delivered"
             record(
                 "管理端查询",
-                f"控制台看到已支付订单 {item['order_no']}，金额 ¥10.00，平台费 ¥0.04，通知已送达",
+                f"控制台看到已支付订单 {item['order_no']}，金额 ¥10.00，平台佣金 ¥0.20，通知已送达",
             )
             refund_response = mgmt.post(
                 f"/api/console/payments/{payment_id}/refunds",
@@ -608,7 +608,7 @@ def run(database_url: str) -> dict:
                     "merchant_order_no": pay_id,
                     "amount": 1000,
                     "refunded_amount": 0,
-                    "fee_amount": 4,
+                    "commission_amount": 20,
                     "state_before_worker": 2,
                     "state_after_callback": 1,
                 },

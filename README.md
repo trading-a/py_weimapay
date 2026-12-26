@@ -251,7 +251,7 @@ Linux 对应执行 `cp backend/.env platform_admin/backend/.env`、`./bin/platfo
 ## 运行规则与数据设计
 
 - 金额用整数分；时间存 UTC 秒精度。MySQL 5.7 的 `DATETIME` 会舍入小数秒，因此统一截断，避免“立即发送”的任务被舍入到下一秒。
-- `Payment.amount` 创建后不变；成功时写 `fee_amount` 快照。退款先占用 `refund_pending_amount`，成功后再移入 `refunded_amount`，并发退款由带余额条件的更新限制。
+- `Payment.amount` 创建后不变；创建时保存商户佣金费率快照，成功时写 `commission_amount` 并从商户预付款账户扣佣；退款成功后按退款比例退回佣金。退款先占用 `refund_pending_amount`，成功后再移入 `refunded_amount`，并发退款由带余额条件的更新限制。
 - 支付尝试由 `active_attempt_id` 占位；同一支付同时只有一个可能扣款的尝试。测试渠道取消即成功，正式渠道适配器必须只在渠道确认后释放。
 - 任务没有使用 `SKIP LOCKED`：先查到期候选，再用带预期状态的 `UPDATE` 和随机租约令牌认领；完成时校验令牌。过期实例不能覆盖新实例结果。
 - 消息体、元数据和配置快照使用带应用语义的文本，不依赖 JSONB 或数据库专用 JSON 查询；状态是短字符串，由服务校验转换。

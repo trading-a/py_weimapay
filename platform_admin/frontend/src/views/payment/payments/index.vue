@@ -57,13 +57,13 @@
         <el-table-column label="渠道" width="95">
           <template #default="{ row }">{{ channelLabel(row.channel) }}<div v-if="row.qrcode_name" class="sub">{{ row.qrcode_name }}</div></template>
         </el-table-column>
-        <el-table-column label="金额 / 平台费用" width="150" align="right">
+        <el-table-column label="金额 / 平台佣金" width="160" align="right">
           <template #default="{ row }">
             <b>{{ money(row.amount) }}</b>
             <div class="sub">
               <template v-if="row.order_amount && row.order_amount !== row.amount">下单 {{ money(row.order_amount) }} · </template>
-              费用 {{ row.fee_amount == null ? '—' : money(row.fee_amount) }}
-              <template v-if="row.fee_bps != null"> · {{ feeRate(row.fee_bps) }}</template>
+              佣金 {{ row.commission_amount == null ? '—' : money(row.commission_amount) }}
+              <template v-if="row.commission_rate_bps != null"> · {{ feeRate(row.commission_rate_bps) }}</template>
             </div>
           </template>
         </el-table-column>
@@ -117,9 +117,10 @@
             {{ detail.data.qrcode_name || '—' }}
             <div v-if="detail.data.qrcode_public_id" class="sub">{{ detail.data.qrcode_public_id }}</div>
           </el-descriptions-item>
-          <el-descriptions-item label="平台费用">
-            {{ detail.data.fee_amount == null ? '—' : money(detail.data.fee_amount) }}
-            <span v-if="detail.data.fee_bps != null" class="muted">（费率 {{ feeRate(detail.data.fee_bps) }}）</span>
+          <el-descriptions-item label="平台佣金">
+            {{ detail.data.commission_amount == null ? '—' : money(detail.data.commission_amount) }}
+            <span v-if="detail.data.commission_rate_bps != null" class="muted">（费率 {{ feeRate(detail.data.commission_rate_bps) }}）</span>
+            <div v-if="detail.data.commission_refunded_amount" class="sub">已退佣金 {{ money(detail.data.commission_refunded_amount) }}</div>
           </el-descriptions-item>
           <el-descriptions-item label="已退款">{{ money(detail.data.refunded_amount) }}</el-descriptions-item>
           <el-descriptions-item label="退款中">{{ money(detail.data.refund_pending_amount) }}</el-descriptions-item>

@@ -53,6 +53,7 @@ class Merchant(TimeColumns, ControlBase):
     initial_gift_state: Mapped[str] = mapped_column(
         String(16), default="none", nullable=False
     )
+    commission_rate_bps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
 class MerchantApp(TimeColumns, ControlBase):
@@ -263,6 +264,9 @@ class Payment(TimeColumns, GatewayBase):
     extra_data: Mapped[str] = mapped_column(Text, default="", nullable=False)
     fee_bps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     fee_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    commission_rate_bps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    commission_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    commission_refunded_amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     refunded_amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     refund_pending_amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     active_attempt_id: Mapped[str | None] = mapped_column(String(48), nullable=True)

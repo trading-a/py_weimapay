@@ -101,7 +101,7 @@ cd .\platform_admin\frontend; npm run typecheck; npm run build   # build 会先�
 
 - 下单幂等依赖唯一约束 `(app_id, merchant_order_no)`。
 - 同一支付同时只能有一个可能扣款的尝试：`start_attempt` 用 `active_attempt_id IS NULL AND status='pending' AND version=?` 条件更新占位。
-- 确认成功时校验金额/币种，并使用带版本的条件更新；只有成功占位者写入费用快照（`fee_amount`）并在同一事务中创建通知任务。
+- 确认成功时校验金额/币种，并使用带版本的条件更新；只有成功占位者写入佣金快照（`commission_amount`）、从商户预付款账户扣佣并在同一事务中创建通知任务。佣金按创建订单时的商户费率快照和下单金额计算；退款成功后按累计退款比例退回佣金。
 - 退款按 `success_amount - refunded_amount - refund_pending_amount >= amount` 原子占用额度；从占用转为已退/释放同样是条件更新。
 - 超时或渠道结果不明保持在处理中；只有可核验的迟到成功才能把 `expired` 改为 `succeeded`。
 - 商户预付款账户由 `pay_merchant_wallets` 和 `pay_wallet_ledger` 保存。充值单（`Payment.business_type='recharge'`，`beneficiary_merchant_id` 指向目标商户）支付成功时由网关在 `confirm_payment` 同一事务内入账；管理员手工充值、手工赠送和初始赠送由平台后台直接通过 `app/services/wallets.py` 写入，这是 `pay_*` 写入方规则的唯一例外。充值单不通知商户、不能退款、可由收款商户补单，补单走 `confirm_payment`，流水幂等键保证只入账一次。平台全局统计排除充值单。

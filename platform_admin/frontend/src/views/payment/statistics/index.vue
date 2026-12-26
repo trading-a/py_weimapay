@@ -22,7 +22,7 @@
         <div class="stat-card hero"><span>成功收款</span><strong>{{ money(data.totals.paid_amount) }}</strong><small>{{ data.totals.paid_count }} 笔 · 客单价 {{ money(data.totals.average_ticket) }}</small></div>
         <div class="stat-card"><span>净收款</span><strong>{{ money(data.totals.net_amount) }}</strong><small>成功收款减退款</small></div>
         <div class="stat-card"><span>已发生退款</span><strong>{{ money(data.totals.refund_amount) }}</strong><small>{{ data.totals.refund_count }} 笔</small></div>
-        <div class="stat-card"><span>平台费用</span><strong>{{ money(data.totals.fee_amount) }}</strong><small>期间创建 {{ data.totals.created_count }} 笔支付单</small></div>
+        <div class="stat-card"><span>平台佣金</span><strong>{{ money(data.totals.commission_amount) }}</strong><small>期间创建 {{ data.totals.created_count }} 笔支付单</small></div>
       </div>
       <div class="chart-grid">
         <el-card shadow="never">

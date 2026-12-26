@@ -156,9 +156,9 @@ onMounted(async () => {
             <div class="console-metric__sub">{{ data.totals.refund_count }} 笔退款</div>
           </div>
           <div class="console-metric">
-            <div class="console-metric__label">平台费用</div>
-            <div class="console-metric__value">{{ money(data.totals.fee_amount) }}</div>
-            <div class="console-metric__sub">按每笔成功收款时的费率快照累计</div>
+            <div class="console-metric__label">平台佣金</div>
+            <div class="console-metric__value">{{ money(data.totals.commission_amount) }}</div>
+            <div class="console-metric__sub">按每笔成功收款时的佣金费率从预付款账户扣除</div>
           </div>
         </div>
 
@@ -178,7 +178,7 @@ onMounted(async () => {
                   v-for="(d, index) in data.daily"
                   :key="d.date"
                   class="stats-trend__column"
-                  :title="`${d.date}：收款 ${money(d.paid_amount)}（${d.paid_count} 笔），退款 ${money(d.refund_amount)}（${d.refund_count} 笔），费用 ${money(d.fee_amount)}`"
+                  :title="`${d.date}：收款 ${money(d.paid_amount)}（${d.paid_count} 笔），退款 ${money(d.refund_amount)}（${d.refund_count} 笔），佣金 ${money(d.commission_amount)}`"
                 >
                   <div class="stats-trend__stack">
                     <div v-if="d.refund_amount" class="stats-trend__refund" :style="{ height: Math.max(2, d.refund_amount / maxDaily * 190) + 'px' }"></div>

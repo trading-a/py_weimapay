@@ -33,7 +33,10 @@ PAYMENT_MENUS = [
                 "icon": "OfficeBuilding",
                 "permission": "payment:merchant:list",
                 "sort": 1,
-                "buttons": [("审核/暂停商户", "payment:merchant:review")],
+                "buttons": [
+                    ("审核/暂停商户", "payment:merchant:review"),
+                    ("修改佣金费率", "payment:merchant:rate"),
+                ],
             },
             {
                 "name": "商户用户",

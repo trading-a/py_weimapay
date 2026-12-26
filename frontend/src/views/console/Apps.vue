@@ -39,7 +39,7 @@ const { page, pageSize, total, items, resetPage } = useClientPagination(allItems
 let requestSeq = 0
 const defaults = () => ({
   name: '', mid: '', key: '', default_notify_url: '', default_return_url: '',
-  allowed_domains: '', allowed_query_ips: '', allowed_channels: [] as string[], fee_percent: 0.38,
+  allowed_domains: '', allowed_query_ips: '', allowed_channels: [] as string[],
   timeout_minutes: 5, status: 'active',
 })
 const form = reactive(defaults())
@@ -83,7 +83,7 @@ function openEdit(app: any) {
     name: app.name, mid: app.mid || '', key: '',
     default_notify_url: app.default_notify_url || '', default_return_url: app.default_return_url || '',
     allowed_domains: (app.allowed_domains || []).join('\n'), allowed_query_ips: (app.allowed_query_ips || []).join('\n'),
-    allowed_channels: [...(app.allowed_channels || [])], fee_percent: app.fee_bps / 100, timeout_minutes: app.timeout_minutes, status: app.status,
+    allowed_channels: [...(app.allowed_channels || [])], timeout_minutes: app.timeout_minutes, status: app.status,
   })
   editingId.value = app.id
   dialogOpen.value = true
@@ -96,17 +96,13 @@ async function save() {
     return
   }
   if (!form.name.trim()) { ElMessage.warning('请填写应用名称'); return }
-  if (!/^\d+(\.\d{1,2})?$/.test(String(form.fee_percent)) || Number(form.fee_percent) < 0 || Number(form.fee_percent) > 50) {
-    ElMessage.warning('收款费率需在 0% 到 50% 之间，最多保留两位小数'); return
-  }
-  const feeBps = Math.round(Number(form.fee_percent) * 100)
   saving.value = true
   try {
     const payload: any = {
       name: form.name, mid: form.mid, default_notify_url: form.default_notify_url,
       default_return_url: form.default_return_url, allowed_domains: form.allowed_domains,
       allowed_query_ips: form.allowed_query_ips, allowed_channels: form.allowed_channels,
-      fee_bps: feeBps, timeout_minutes: Number(form.timeout_minutes), status: form.status,
+      timeout_minutes: Number(form.timeout_minutes), status: form.status,
     }
     if (form.key) payload.key = form.key
     let res: any
@@ -293,10 +289,9 @@ onMounted(() => { void load() })
             <span class="console-cell-sub">{{ row.default_notify_url ? '已登记默认通知' : '未登记通知地址' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="费率 / 超时" width="126">
+        <el-table-column label="支付有效期" width="126">
           <template #default="{ row }">
-            <span class="console-number">{{ (row.fee_bps / 100).toFixed(2) }}%</span>
-            <span class="console-cell-sub">{{ row.timeout_minutes }} 分钟超时</span>
+            <span class="console-number">{{ row.timeout_minutes }} 分钟</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="88">
@@ -365,11 +360,6 @@ onMounted(() => { void load() })
             </el-checkbox>
           </el-checkbox-group>
           <span v-if="!globalChannels.length" class="console-muted">当前没有已启用的渠道，请先联系平台开通。</span>
-        </div>
-        <div class="console-form-item">
-          <label>收款费率（%）</label>
-          <el-input v-model.number="form.fee_percent" type="number" min="0" max="50" step="0.01" />
-          <div class="console-hint">按成功收款金额计算，例如填写 0.60 表示 0.60%。</div>
         </div>
         <div class="console-form-item">
           <label>支付有效期（分钟）</label>
