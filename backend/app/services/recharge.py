@@ -54,11 +54,21 @@ def _publication_channels(db: Session, app_id: int | None) -> list[dict]:
     ]
 
 
-def availability(db: Session, settings: RechargeSettings | None) -> tuple[bool, str]:
+def availability(
+    db: Session,
+    settings: RechargeSettings | None,
+    *,
+    target_merchant_id: int | None = None,
+) -> tuple[bool, str]:
     if settings is None:
         return False, "充值功能未配置"
     if not settings.enabled:
         return False, "充值功能暂未开放"
+    if (
+        target_merchant_id is not None
+        and settings.collector_merchant_id == target_merchant_id
+    ):
+        return False, "平台充值收款商户不能充值"
     if not settings.collector_merchant_id:
         return False, "充值收款商户未设置"
     merchant = db.get(Merchant, settings.collector_merchant_id)

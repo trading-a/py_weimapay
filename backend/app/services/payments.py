@@ -706,6 +706,8 @@ def create_recharge_order(
 ) -> Payment:
     if publication.app_status != "active" or publication.merchant_status != "active":
         raise conflict("充值收款配置不可用", "RECHARGE_UNAVAILABLE")
+    if beneficiary_merchant_id == publication.merchant_id:
+        raise conflict("平台充值收款商户不能给自己充值", "RECHARGE_SELF_NOT_ALLOWED")
     if amount <= 0:
         raise bad_request("充值金额必须大于零")
     snap = snapshot_of(publication)

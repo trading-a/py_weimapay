@@ -118,11 +118,16 @@ def test_insufficient_balance_blocks_sale_but_recharge_is_allowed(data):
             _sale(db, publication, "NO-FUNDS", 10000)
         assert exc.value.code == "INSUFFICIENT_PREPAID_BALANCE"
 
+        owner = db.get(User, data["owner_id"])
+        target = create_merchant(
+            db, name="充值目标商户", owner_user_id=owner.id, commission_rate_bps=0
+        )
+        db.flush()
         recharge = create_recharge_order(
             db,
             publication,
-            beneficiary_merchant_id=data["merchant_id"],
-            beneficiary_merchant_name="测试商户",
+            beneficiary_merchant_id=target.id,
+            beneficiary_merchant_name="充值目标商户",
             amount=5000,
             channel_type=1,
             request_no="no-funds-recharge",

@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.core.timeutil import now_utc
 from app.models import (
     AppPublication,
     Merchant,
@@ -33,12 +34,37 @@ from app.services.wallets import (
 )
 
 
+def _default_collector(db, data):
+    merchant = create_merchant(
+        db,
+        name="充值收款商户",
+        owner_user_id=data["owner_id"],
+        commission_rate_bps=0,
+    )
+    merchant.status = "active"
+    merchant.approved_at = now_utc()
+    db.flush()
+    app, _ = create_app(
+        db,
+        merchant.id,
+        {
+            "name": "充值收款应用",
+            "status": "active",
+            "allowed_channels": ["wechat_qr", "alipay_qr"],
+            "timeout_minutes": 5,
+        },
+    )
+    db.commit()
+    return merchant, app
+
+
 def _enable_recharge(db, data, **overrides):
+    collector_merchant, collector_app = _default_collector(db, data)
     values = {
         "id": 1,
         "enabled": True,
-        "collector_merchant_id": data["merchant_id"],
-        "collector_app_id": data["app_id"],
+        "collector_merchant_id": collector_merchant.id,
+        "collector_app_id": collector_app.id,
         "preset_amounts": "[5000,10000]",
         "custom_amount_enabled": True,
         "min_amount": 100,
@@ -53,7 +79,9 @@ def _enable_recharge(db, data, **overrides):
 
 
 def _new_recharge(db, data, amount=5000, request_no="req-1"):
-    publication = db.get(AppPublication, data["app_id"])
+    settings = db.scalar(select(RechargeSettings).order_by(RechargeSettings.id).limit(1))
+    assert settings is not None
+    publication = db.get(AppPublication, settings.collector_app_id)
     payment = create_recharge_order(
         db,
         publication,
@@ -180,7 +208,7 @@ def test_recharge_availability_errors(data):
         settings = _enable_recharge(db, data, enabled=False)
         assert availability(db, settings)[0] is False
         settings.enabled = True
-        merchant = db.get(Merchant, data["merchant_id"])
+        merchant = db.get(Merchant, settings.collector_merchant_id)
         merchant.status = "suspended"
         db.commit()
         assert availability(db, settings)[0] is False
@@ -292,7 +320,7 @@ def test_management_wallet_api_validates_amount_and_targets_current_merchant(
     assert created.status_code == 200, created.text
     assert captured["path"] == "/internal/v1/recharges"
     assert captured["payload"]["beneficiary_merchant_id"] == data["merchant_id"]
-    assert captured["payload"]["collector_app_id"] == data["app_id"]
+    assert captured["payload"]["collector_app_id"] != data["app_id"]
     assert captured["payload"]["amount"] == 5000
     assert created.json()["pay_url"] == "http://pay/x"
 
@@ -302,10 +330,16 @@ def test_personal_qr_recharge_credits_actual_paid_amount(data):
 
     db = SessionLocal()
     try:
-        _enable_recharge(db, data)
+        settings = _enable_recharge(db, data)
+        collector_merchant_id = settings.collector_merchant_id
+        collector_app_id = settings.collector_app_id
     finally:
         db.close()
-    enable_personal_qr(data, content="wxp://weimapay-recharge-test", name="充值收款码")
+    enable_personal_qr(
+        {"merchant_id": collector_merchant_id, "app_id": collector_app_id},
+        content="wxp://weimapay-recharge-test",
+        name="充值收款码",
+    )
     db = SessionLocal()
     try:
         first = _new_recharge(db, data, amount=5000, request_no="qr-1")
@@ -388,3 +422,41 @@ def test_management_recharge_api_reports_unavailable(management, data):
     )
     assert response.status_code == 409
     assert "充值功能暂未开放" in response.text
+
+
+def test_collector_merchant_cannot_recharge(management, data):
+    from conftest import login
+
+    db = SessionLocal()
+    try:
+        settings = _enable_recharge(
+            db,
+            data,
+            collector_merchant_id=data["merchant_id"],
+            collector_app_id=data["app_id"],
+        )
+        available, reason = availability(
+            db, settings, target_merchant_id=data["merchant_id"]
+        )
+        assert available is False and reason == "平台充值收款商户不能充值"
+        publication = db.get(AppPublication, data["app_id"])
+        with pytest.raises(AppError) as exc:
+            create_recharge_order(
+                db,
+                publication,
+                beneficiary_merchant_id=data["merchant_id"],
+                amount=5000,
+                channel_type=1,
+                request_no="self-recharge",
+            )
+        assert exc.value.code == "RECHARGE_SELF_NOT_ALLOWED"
+    finally:
+        db.close()
+    me = login(management, data["merchant_email"], data["merchant_password"])
+    response = management.post(
+        "/api/console/wallet/recharges",
+        json={"amount": 5000, "channel_type": 1, "request_no": "self-recharge"},
+        headers={"X-CSRF-Token": me["csrf_token"]},
+    )
+    assert response.status_code == 409
+    assert "平台充值收款商户不能充值" in response.text

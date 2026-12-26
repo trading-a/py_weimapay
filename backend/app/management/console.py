@@ -1264,7 +1264,9 @@ def wallet_overview(
 ):
     merchant_id = require_active_merchant(ctx)
     settings = get_recharge_settings(db)
-    available, reason = recharge_availability(db, settings)
+    available, reason = recharge_availability(
+        db, settings, target_merchant_id=merchant_id
+    )
     public = serialize_recharge_settings(db, settings)
     return {
         "merchant_id": merchant_id,
@@ -1373,7 +1375,9 @@ def create_wallet_recharge(
     if ctx.merchant is None or ctx.merchant.status != "active":
         raise conflict("当前商户未启用，不能充值", "MERCHANT_UNAVAILABLE")
     settings = get_recharge_settings(db)
-    available, reason = recharge_availability(db, settings)
+    available, reason = recharge_availability(
+        db, settings, target_merchant_id=merchant_id
+    )
     if not available or settings is None:
         raise conflict(reason or "充值功能暂未开放", "RECHARGE_UNAVAILABLE")
     amount = validate_recharge_amount(settings, payload.get("amount"))
