@@ -1695,3 +1695,38 @@ def test_update_commission_rate_republishes_merchant_apps(admin_client, env):
         headers=headers,
     )
     assert invalid.status_code == 400
+
+
+def test_recharge_settings_rejects_invalid_collector(admin_client, env):
+    headers = _admin_login(admin_client)
+    first = _new_wallet_merchant()
+    second = _new_wallet_merchant()
+    base = {
+        "enabled": True,
+        "collector_merchant_id": first["merchant_id"],
+        "collector_app_id": first["app_id"],
+        "preset_amounts": [5000],
+        "custom_amount_enabled": False,
+        "min_amount": 5000,
+        "max_amount": 5000,
+    }
+    missing = admin_client.put(
+        "/api/v1/payment-admin/recharge-settings",
+        json={**base, "collector_merchant_id": 999999},
+        headers=headers,
+    )
+    assert missing.status_code == 400
+    wrong_app = admin_client.put(
+        "/api/v1/payment-admin/recharge-settings",
+        json={**base, "collector_app_id": second["app_id"]},
+        headers=headers,
+    )
+    assert wrong_app.status_code == 400
+    with SessionLocal() as db:
+        merchant = db.get(Merchant, first["merchant_id"])
+        merchant.status = "suspended"
+        db.commit()
+    suspended = admin_client.put(
+        "/api/v1/payment-admin/recharge-settings", json=base, headers=headers
+    )
+    assert suspended.status_code == 400

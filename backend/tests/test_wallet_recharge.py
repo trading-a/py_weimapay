@@ -8,6 +8,7 @@ from app.core.errors import AppError
 from app.models import (
     AppPublication,
     Merchant,
+    MerchantApp,
     MerchantWallet,
     NotificationJob,
     Payment,
@@ -16,7 +17,7 @@ from app.models import (
     WalletLedger,
 )
 from app.services.auth import hash_password
-from app.services.control import create_merchant
+from app.services.control import create_app, create_merchant
 from app.services.payments import (
     confirm_payment,
     create_recharge_order,
@@ -320,3 +321,70 @@ def test_personal_qr_recharge_credits_actual_paid_amount(data):
         assert entry is not None and entry.amount == 5001
     finally:
         db.close()
+
+
+def test_recharge_availability_all_failure_reasons(data):
+    db = SessionLocal()
+    try:
+        assert availability(db, None) == (False, "充值功能未配置")
+        settings = _enable_recharge(db, data, enabled=False)
+        assert availability(db, settings) == (False, "充值功能暂未开放")
+        settings.enabled = True
+        settings.collector_merchant_id = None
+        assert availability(db, settings) == (False, "充值收款商户未设置")
+        settings.collector_merchant_id = 999999
+        assert availability(db, settings) == (False, "充值收款商户不存在")
+
+        merchant = db.get(Merchant, data["merchant_id"])
+        assert merchant is not None
+        merchant.status = "suspended"
+        settings.collector_merchant_id = merchant.id
+        assert availability(db, settings) == (False, "充值收款商户不可用")
+        merchant.status = "active"
+
+        settings.collector_app_id = None
+        assert availability(db, settings) == (False, "充值收款应用未设置")
+        settings.collector_app_id = 999999
+        assert availability(db, settings) == (False, "充值收款应用不存在")
+
+        app = db.get(MerchantApp, data["app_id"])
+        assert app is not None
+        app.status = "disabled"
+        settings.collector_app_id = app.id
+        assert availability(db, settings) == (False, "充值收款应用不可用")
+        app.status = "active"
+
+        owner = db.get(User, data["owner_id"])
+        assert owner is not None
+        other = create_merchant(db, name="其他收款商户", owner_user_id=owner.id, commission_rate_bps=0)
+        other.status = "active"
+        other_app, _ = create_app(db, other.id, {"name": "其他应用", "allowed_channels": ["wechat_qr"]})
+        settings.collector_app_id = other_app.id
+        assert availability(db, settings) == (False, "充值收款应用不存在")
+
+        settings.collector_app_id = app.id
+        publication = db.get(AppPublication, app.id)
+        assert publication is not None
+        db.delete(publication)
+        db.flush()
+        assert availability(db, settings) == (False, "充值收款应用未配置收款方式")
+    finally:
+        db.close()
+
+
+def test_management_recharge_api_reports_unavailable(management, data):
+    from conftest import login
+
+    db = SessionLocal()
+    try:
+        _enable_recharge(db, data, enabled=False)
+    finally:
+        db.close()
+    me = login(management, data["merchant_email"], data["merchant_password"])
+    response = management.post(
+        "/api/console/wallet/recharges",
+        json={"amount": 5000, "channel_type": 1, "request_no": "disabled"},
+        headers={"X-CSRF-Token": me["csrf_token"]},
+    )
+    assert response.status_code == 409
+    assert "充值功能暂未开放" in response.text
