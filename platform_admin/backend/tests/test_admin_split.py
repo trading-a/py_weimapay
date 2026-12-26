@@ -35,6 +35,7 @@ from app.models import (
     Refund,
     SystemConfig,
     User,
+    WalletLedger,
 )
 from app.services.auth import (
     hash_password as business_hash_password,
@@ -1519,3 +1520,143 @@ def test_platform_business_scope_filters_lists_and_summaries(admin_client, env):
         params={"merchant_id": merchant_id, "app_public_id": other_public},
     )
     assert mismatch.status_code == 404
+
+
+def _new_wallet_merchant(*, status: str = "active"):
+    suffix = uuid.uuid4().hex[:8]
+    db = SessionLocal()
+    try:
+        owner = User(
+            email=f"wallet-{suffix}@test.local",
+            password_hash=business_hash_password("Merchant@123456"),
+            display_name=f"钱包商户{suffix}",
+            status="active",
+        )
+        db.add(owner)
+        db.flush()
+        merchant = create_merchant(db, name=f"钱包测试商户{suffix}", owner_user_id=owner.id)
+        merchant.status = status
+        if status == "active":
+            merchant.approved_at = now_utc()
+        db.flush()
+        app = None
+        if status == "active":
+            app, _ = create_app(
+                db,
+                merchant.id,
+                {
+                    "name": f"钱包测试应用{suffix}",
+                    "status": "active",
+                    "allowed_channels": ["wechat_qr"],
+                    "fee_bps": 0,
+                    "timeout_minutes": 5,
+                },
+            )
+        db.commit()
+        return {"merchant_id": merchant.id, "app_id": app.id if app else None}
+    finally:
+        db.close()
+
+
+def test_recharge_settings_and_manual_credit(admin_client, env):
+    headers = _admin_login(admin_client)
+    target = _new_wallet_merchant()
+    collector = _new_wallet_merchant()
+    payload = {
+        "enabled": True,
+        "collector_merchant_id": collector["merchant_id"],
+        "collector_app_id": collector["app_id"],
+        "preset_amounts": [5000, 10000],
+        "custom_amount_enabled": False,
+        "min_amount": 5000,
+        "max_amount": 10000,
+    }
+    saved = admin_client.put(
+        "/api/v1/payment-admin/recharge-settings", json=payload, headers=headers
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["available"] is True
+    detail = admin_client.get("/api/v1/payment-admin/recharge-settings", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["data"]["preset_amounts"] == [5000, 10000]
+
+    recharge_body = {
+        "amount": 500,
+        "reason": "线下转账",
+        "evidence_no": "BANK-001",
+        "request_id": "req-1",
+    }
+    first = admin_client.post(
+        f"/api/v1/payment-admin/wallets/{target['merchant_id']}/manual-recharge",
+        json=recharge_body,
+        headers=headers,
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["balance"] == 500
+    repeat = admin_client.post(
+        f"/api/v1/payment-admin/wallets/{target['merchant_id']}/manual-recharge",
+        json=recharge_body,
+        headers=headers,
+    )
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json()["data"]["balance"] == 500
+
+    gift = admin_client.post(
+        f"/api/v1/payment-admin/wallets/{target['merchant_id']}/manual-gift",
+        json={"amount": 300, "reason": "接口对接支持", "request_id": "req-2"},
+        headers=headers,
+    )
+    assert gift.status_code == 200, gift.text
+    assert gift.json()["data"]["balance"] == 800
+
+    ledger = admin_client.get(
+        f"/api/v1/payment-admin/wallets/{target['merchant_id']}/ledger",
+        headers=headers,
+    )
+    assert ledger.status_code == 200
+    assert ledger.json()["data"]["total"] == 2
+    types = {item["bill_type"] for item in ledger.json()["data"]["items"]}
+    assert types == {"admin_recharge", "admin_gift"}
+
+    db = SessionLocal()
+    try:
+        entries = list(
+            db.scalars(
+                select(WalletLedger).where(WalletLedger.merchant_id == target["merchant_id"])
+            )
+        )
+        assert len(entries) == 2
+        assert all(entry.operator_name for entry in entries)
+    finally:
+        db.close()
+
+
+def test_approval_grants_initial_gift_once(admin_client, env):
+    headers = _admin_login(admin_client)
+    merchant = _new_wallet_merchant(status="pending")
+    first = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{merchant['merchant_id']}/approve",
+        json={"reason": "审核通过"},
+        headers=headers,
+    )
+    assert first.status_code == 200, first.text
+    wallet = admin_client.get(
+        f"/api/v1/payment-admin/wallets/{merchant['merchant_id']}/ledger",
+        headers=headers,
+    )
+    assert wallet.status_code == 200
+    assert wallet.json()["data"]["total"] == 1
+    assert wallet.json()["data"]["items"][0]["bill_type"] == "system_gift"
+    assert wallet.json()["data"]["items"][0]["amount"] == 1000
+
+    second = admin_client.post(
+        f"/api/v1/payment-admin/merchants/{merchant['merchant_id']}/approve",
+        json={"reason": "再次审核"},
+        headers=headers,
+    )
+    assert second.status_code == 200, second.text
+    wallet = admin_client.get(
+        f"/api/v1/payment-admin/wallets/{merchant['merchant_id']}/ledger",
+        headers=headers,
+    )
+    assert wallet.json()["data"]["total"] == 1

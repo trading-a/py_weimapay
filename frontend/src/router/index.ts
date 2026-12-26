@@ -40,6 +40,12 @@ const router = createRouter({
           meta: { title: '支付订单', appScope: true },
         },
         {
+          path: 'wallet',
+          name: 'wallet',
+          component: () => import('../views/console/Wallet.vue'),
+          meta: { title: '账户充值' },
+        },
+        {
           path: 'payments/:id',
           name: 'payment-detail',
           component: () => import('../views/console/PaymentDetail.vue'),

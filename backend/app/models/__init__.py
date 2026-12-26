@@ -50,6 +50,9 @@ class Merchant(TimeColumns, ControlBase):
     review_reason: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     owner_user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    initial_gift_state: Mapped[str] = mapped_column(
+        String(16), default="none", nullable=False
+    )
 
 
 class MerchantApp(TimeColumns, ControlBase):
@@ -141,6 +144,25 @@ class SystemConfig(TimeColumns, ControlBase):
     remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
+class RechargeSettings(TimeColumns, ControlBase):
+    """平台在线充值设置；收款商户和应用都是普通记录。"""
+
+    __tablename__ = "ctl_recharge_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    collector_merchant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    collector_app_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    preset_amounts: Mapped[str] = mapped_column(
+        Text, default="[5000,10000,50000,100000]", nullable=False
+    )
+    custom_amount_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    min_amount: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    max_amount: Mapped[int] = mapped_column(Integer, default=1000000, nullable=False)
+    updated_by_admin_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_by_name: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+
+
 class BrowserSession(ControlBase):
     __tablename__ = "ctl_sessions"
 
@@ -215,6 +237,12 @@ class Payment(TimeColumns, GatewayBase):
     public_id: Mapped[str] = mapped_column(String(48), unique=True, nullable=False)
     order_no: Mapped[str] = mapped_column(String(48), unique=True, nullable=False, index=True)
     merchant_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    business_type: Mapped[str] = mapped_column(
+        String(16), default="payment", nullable=False, index=True
+    )
+    beneficiary_merchant_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, index=True
+    )
     app_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     app_public_id: Mapped[str] = mapped_column(String(40), nullable=False)
     merchant_order_no: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -417,6 +445,41 @@ class ManualCompletion(GatewayBase):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
 
 
+class MerchantWallet(TimeColumns, GatewayBase):
+    """商户预付款账户。"""
+
+    __tablename__ = "pay_merchant_wallets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    merchant_id: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
+    balance: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class WalletLedger(GatewayBase):
+    """商户账户只追加变动记录，金额正数入账。"""
+
+    __tablename__ = "pay_wallet_ledger"
+    __table_args__ = (Index("ix_wallet_ledger_merchant_created", "merchant_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    public_id: Mapped[str] = mapped_column(String(48), unique=True, nullable=False)
+    merchant_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    bill_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    balance_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="CNY", nullable=False)
+    payment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payment_public_id: Mapped[str] = mapped_column(String(48), default="", nullable=False)
+    reference_no: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    evidence_no: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    operator_admin_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    operator_name: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+
+
 ALL_CONTROL_TABLES = [
     "ctl_users",
     "ctl_merchants",
@@ -427,6 +490,7 @@ ALL_CONTROL_TABLES = [
     "ctl_system_configs",
     "ctl_sessions",
     "ctl_qrcodes",
+    "ctl_recharge_settings",
 ]
 ALL_GATEWAY_TABLES = [
     "pay_payments",
@@ -437,6 +501,8 @@ ALL_GATEWAY_TABLES = [
     "pay_notification_attempts",
     "pay_app_push_logs",
     "pay_manual_completions",
+    "pay_merchant_wallets",
+    "pay_wallet_ledger",
 ]
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -18,6 +19,7 @@ _FALSE_VALUES = {"false", "0"}
 
 MERCHANT_REGISTRATION_KEY = "merchant.registration.enabled"
 APP_CREATION_KEY = "app.creation.enabled"
+WALLET_INITIAL_GIFT_KEY = "wallet.initial_gift_amount"
 
 BUILTIN_CONFIGS: tuple[dict[str, str], ...] = (
     {
@@ -35,6 +37,14 @@ BUILTIN_CONFIGS: tuple[dict[str, str], ...] = (
         "config_group": "platform",
         "value_type": "bool",
         "remark": "关闭后商户不能自主新建应用；已有应用和审核自动创建的默认应用不受影响",
+    },
+    {
+        "name": "新商户初始赠送金额",
+        "config_key": WALLET_INITIAL_GIFT_KEY,
+        "config_value": "10.00",
+        "config_group": "wallet",
+        "value_type": "string",
+        "remark": "单位元；新商户首次审核通过时发放一次，0 表示不发放",
     },
 )
 
@@ -129,6 +139,17 @@ def _validate_value(value_type: str, value: str | None) -> None:
         raise bad_request(f"参数值不符合 {value_type} 类型") from exc
 
 
+def _validate_business_value(key: str, value: str | None) -> None:
+    if key != WALLET_INITIAL_GIFT_KEY or value is None:
+        return
+    try:
+        amount = Decimal(value.strip())
+        if amount < 0 or amount > Decimal("100000") or amount.as_tuple().exponent < -2:
+            raise ValueError
+    except (InvalidOperation, ValueError) as exc:
+        raise bad_request("初始赠送金额必须在 0 到 100000 元之间，最多 2 位小数") from exc
+
+
 def list_configs(
     db: Session,
     page: int,
@@ -164,6 +185,7 @@ def create_config(db: Session, payload: dict[str, Any]) -> SystemConfig:
     value_type = _validate_value_type(str(payload.get("value_type") or "string"))
     value = _clean_value(payload.get("config_value"))
     _validate_value(value_type, value)
+    _validate_business_value(key, value)
     if db.scalar(select(SystemConfig.id).where(SystemConfig.config_key == key)) is not None:
         raise conflict("参数键已存在")
     config = SystemConfig(
@@ -230,6 +252,7 @@ def update_config(
             config.config_value = value
 
     _validate_value(config.value_type, config.config_value)
+    _validate_business_value(config.config_key, config.config_value)
     db.flush()
     return config, changes
 
@@ -253,6 +276,21 @@ def get_bool_config(db: Session, key: str, default: bool = True) -> bool:
     if value in _FALSE_VALUES:
         return False
     return default
+
+
+def initial_gift_amount_cents(db: Session) -> int:
+    raw = db.scalar(
+        select(SystemConfig.config_value).where(
+            SystemConfig.config_key == WALLET_INITIAL_GIFT_KEY
+        )
+    )
+    try:
+        amount = Decimal((raw if raw is not None else "10.00").strip())
+        if not amount.is_finite() or amount < 0 or amount > Decimal("100000"):
+            return 1000
+    except (InvalidOperation, AttributeError):
+        return 1000
+    return int((amount * Decimal(100)).to_integral_value())
 
 
 def get_platform_features(db: Session) -> dict[str, bool]:

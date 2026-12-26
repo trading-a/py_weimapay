@@ -8,10 +8,12 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError, bad_request
-from app.models import NotificationJob, Payment
+from app.models import AppPublication, NotificationJob, Payment
 from app.services.notifications import resend_notification
 from app.services.payments import (
+    create_recharge_order,
     create_refund,
+    pay_url,
     payment_by_public_id,
     serialize_payment,
     serialize_refund,
@@ -131,3 +133,52 @@ def internal_worker_once(db: Session = Depends(get_db)):
     delivered = run_worker_once(db, limit=50)
     return {"data": {"expired": expired, "processed": delivered}}
 
+
+
+@router.post("/recharges", dependencies=[Depends(verify_service)])
+def internal_create_recharge(payload: dict, db: Session = Depends(get_db)):
+    beneficiary_merchant_id = payload.get("beneficiary_merchant_id")
+    collector_app_id = payload.get("collector_app_id")
+    amount = payload.get("amount")
+    if (
+        isinstance(beneficiary_merchant_id, bool)
+        or not isinstance(beneficiary_merchant_id, int)
+        or beneficiary_merchant_id <= 0
+    ):
+        raise HTTPException(status_code=400, detail="充值商户不正确")
+    if (
+        isinstance(collector_app_id, bool)
+        or not isinstance(collector_app_id, int)
+        or collector_app_id <= 0
+    ):
+        raise HTTPException(status_code=400, detail="充值收款配置不正确")
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+        raise HTTPException(status_code=400, detail="充值金额不正确")
+    channel_type = payload.get("channel_type")
+    if channel_type is not None:
+        if isinstance(channel_type, bool) or not isinstance(channel_type, int):
+            raise HTTPException(status_code=400, detail="支付方式不正确")
+    publication = db.get(AppPublication, collector_app_id)
+    if publication is None:
+        raise HTTPException(status_code=404, detail="充值收款配置不存在")
+    try:
+        payment = create_recharge_order(
+            db,
+            publication,
+            beneficiary_merchant_id=beneficiary_merchant_id,
+            amount=amount,
+            beneficiary_merchant_name=str(payload.get("beneficiary_merchant_name") or ""),
+            channel_type=channel_type,
+            request_no=str(payload.get("request_no") or ""),
+        )
+        db.commit()
+        db.refresh(payment)
+    except AppError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {
+        "data": {
+            "payment": serialize_payment(payment),
+            "pay_url": pay_url(payment),
+        }
+    }

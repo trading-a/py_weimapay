@@ -15,6 +15,7 @@ from admin_framework.core.exceptions import BusinessError, NotFoundError
 from admin_framework.core.response import page_data, success
 from admin_framework.utils.operation_log import operation_log
 
+from app.core.crypto import new_token
 from app.core.db import SessionLocal as BusinessSession
 from app.core.errors import AppError
 from app.core.timeutil import iso_utc, local_day_start_utc, now_utc
@@ -30,8 +31,10 @@ from app.models import (
     Payment,
     PaymentAttempt,
     QrCode,
+    RechargeSettings,
     Refund,
     User,
+    WalletLedger,
 )
 from app.services.app_scope import resolve_app_filter, resolve_app_scope
 from app.services.auth import (
@@ -42,6 +45,7 @@ from app.services.auth import (
 )
 from app.services.control import (
     ensure_first_app,
+    publish_app,
     republish_all,
     republish_apps,
     republish_merchant,
@@ -63,8 +67,23 @@ from app.services.qrcodes import (
     serialize_qrcode,
     update_qrcode,
 )
+from app.services.recharge import (
+    apply_settings_payload,
+    get_settings as get_recharge_settings,
+    serialize_settings as serialize_recharge_settings,
+    validate_collector,
+    validate_settings_payload,
+)
 from app.services.reports import overview as build_overview
 from app.services.reports import statistics as build_statistics
+from app.services.wallets import (
+    BILL_ADMIN_GIFT,
+    BILL_ADMIN_RECHARGE,
+    credit_admin,
+    grant_initial_gift,
+    serialize_ledger,
+    wallet_balance,
+)
 
 router = APIRouter(prefix="/payment-admin", tags=["支付平台运营"])
 
@@ -466,6 +485,7 @@ def approve_merchant(
         merchant.approved_at = now_utc()
         merchant.review_reason = str(payload.get("reason") or "审核通过")[:500]
         republish_merchant(db, merchant.id)
+        grant_initial_gift(db, merchant)
         _audit(
             db, auth, "merchant.approve", merchant_id=merchant.id,
             target_type="merchant", target_id=merchant.public_id, detail=merchant.review_reason, request=request,
@@ -804,12 +824,15 @@ def payments(
     merchant_id: int | None = None,
     app_public_id: str | None = None,
     qrcode_public_id: str | None = None,
+    business_type: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_business_db),
     auth: AuthContext = Depends(require_perm("payment:payment:list")),
 ):
     stmt = select(Payment)
+    if business_type in {"payment", "recharge"}:
+        stmt = stmt.where(Payment.business_type == business_type)
     app = resolve_app_scope(db, app_public_id, merchant_id=merchant_id)
     if status:
         stmt = stmt.where(Payment.status == status)
@@ -867,7 +890,8 @@ def payment_detail(
     data["notifications"] = [_job_view(item, payment) for item in jobs]
     remaining = payment.amount - payment.refunded_amount - payment.refund_pending_amount
     data["can_refund"] = (
-        payment.status == "succeeded"
+        payment.business_type != "recharge"
+        and payment.status == "succeeded"
         and remaining > 0
         and (auth.is_superadmin or "payment:refund:create" in auth.permissions)
     )
@@ -1552,3 +1576,247 @@ def audit(
         for row in rows
     ]
     return _page(items, total, page, page_size)
+
+
+@router.get("/recharge-settings", summary="充值设置")
+def recharge_settings_detail(
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:recharge:config")),
+):
+    settings = get_recharge_settings(db)
+    return success(serialize_recharge_settings(db, settings))
+
+
+@router.put("/recharge-settings", summary="保存充值设置")
+@operation_log(module="充值设置", action="保存充值设置", perm_code="payment:recharge:config")
+def recharge_settings_save(
+    request: Request,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:recharge:config")),
+):
+    values = validate_settings_payload(payload)
+    _merchant, app = validate_collector(
+        db, values["collector_merchant_id"], values["collector_app_id"]
+    )
+    settings = get_recharge_settings(db)
+    if settings is None:
+        settings = RechargeSettings()
+        db.add(settings)
+    apply_settings_payload(
+        settings,
+        values,
+        admin_id=auth.user.id,
+        admin_name=getattr(auth.user, "nickname", "") or "平台管理员",
+    )
+    publish_app(db, app)
+    _audit(
+        db,
+        auth,
+        "recharge.settings.update",
+        merchant_id=values["collector_merchant_id"],
+        app_id=values["collector_app_id"],
+        target_type="recharge_settings",
+        target_id=str(settings.id or ""),
+        detail=f"enabled={values['enabled']};presets={values['preset_amounts']}",
+        request=request,
+    )
+    db.commit()
+    return success(serialize_recharge_settings(db, settings), "充值设置已保存")
+
+
+@router.get("/wallets", summary="商户账户列表")
+def merchant_wallets(
+    q: str | None = None,
+    status: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:wallet:list")),
+):
+    stmt = select(Merchant).order_by(Merchant.id.desc())
+    if status:
+        stmt = stmt.where(Merchant.status == status)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Merchant.name.like(term),
+                Merchant.public_id.like(term),
+                Merchant.contact_email.like(term),
+            )
+        )
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)))
+    owner_ids = {row.owner_user_id for row in rows}
+    owners = (
+        {user.id: user for user in db.scalars(select(User).where(User.id.in_(owner_ids)))}
+        if owner_ids
+        else {}
+    )
+    items = []
+    for row in rows:
+        owner = owners.get(row.owner_user_id)
+        items.append(
+            {
+                **serialize_merchant(row),
+                "owner_email": owner.email if owner else "",
+                "owner_display_name": owner.display_name if owner else "",
+                "balance": wallet_balance(db, row.id),
+                "currency": "CNY",
+            }
+        )
+    return _page(items, total, page, page_size)
+
+
+@router.get("/wallets/{merchant_id}/ledger", summary="商户账户变动记录")
+def merchant_wallet_ledger(
+    merchant_id: int,
+    bill_type: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:wallet:list")),
+):
+    merchant = db.get(Merchant, merchant_id)
+    if merchant is None:
+        raise NotFoundError("商户不存在")
+    stmt = select(WalletLedger).where(WalletLedger.merchant_id == merchant_id)
+    if bill_type:
+        stmt = stmt.where(WalletLedger.bill_type == bill_type)
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = list(
+        db.scalars(
+            stmt.order_by(WalletLedger.created_at.desc(), WalletLedger.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return _page([serialize_ledger(row) for row in rows], total, page, page_size)
+
+
+def _manual_credit(
+    db: Session,
+    auth: AuthContext,
+    *,
+    merchant: Merchant,
+    amount: int,
+    bill_type: str,
+    reason: str,
+    evidence_no: str,
+    request_id: str,
+) -> tuple[dict, bool]:
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+        raise BusinessError("金额必须大于零")
+    if amount > 100_000_000:
+        raise BusinessError("单笔金额不能超过 100 万元")
+    if len(reason) > 300:
+        raise BusinessError("原因不能超过 300 个字符")
+    if len(evidence_no) > 120:
+        raise BusinessError("凭证号不能超过 120 个字符")
+    request_id = (request_id or "").strip()
+    if not request_id:
+        request_id = new_token("", 16)
+    if len(request_id) > 80:
+        raise BusinessError("请求编号过长")
+    idempotency_key = f"{bill_type}:{merchant.id}:{request_id}"
+    existing = db.scalar(
+        select(WalletLedger).where(WalletLedger.idempotency_key == idempotency_key)
+    )
+    if existing is not None:
+        return {
+            "balance": wallet_balance(db, merchant.id),
+            "entry": serialize_ledger(existing),
+        }, False
+    entry = credit_admin(
+        db,
+        merchant_id=merchant.id,
+        amount=amount,
+        bill_type=bill_type,
+        idempotency_key=idempotency_key,
+        evidence_no=evidence_no,
+        operator_admin_id=auth.user.id,
+        operator_name=getattr(auth.user, "nickname", "") or "平台管理员",
+        reason=reason,
+    )
+    return {
+        "balance": wallet_balance(db, merchant.id),
+        "entry": serialize_ledger(entry),
+    }, True
+
+
+@router.post("/wallets/{merchant_id}/manual-recharge", summary="管理员手工充值")
+@operation_log(module="商户账户", action="手工充值", perm_code="payment:wallet:manage")
+def manual_recharge(
+    request: Request,
+    merchant_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:wallet:manage")),
+):
+    merchant = db.get(Merchant, merchant_id)
+    if merchant is None:
+        raise NotFoundError("商户不存在")
+    data, created = _manual_credit(
+        db,
+        auth,
+        merchant=merchant,
+        amount=payload.get("amount"),
+        bill_type=BILL_ADMIN_RECHARGE,
+        reason=str(payload.get("reason") or "").strip(),
+        evidence_no=str(payload.get("evidence_no") or "").strip(),
+        request_id=str(payload.get("request_id") or ""),
+    )
+    if created:
+        _audit(
+            db,
+            auth,
+            "wallet.manual_recharge",
+            merchant_id=merchant.id,
+            target_type="merchant_wallet",
+            target_id=str(merchant.id),
+            detail=f"amount={payload.get('amount')};evidence={data['entry'].get('evidence_no', '')}",
+            request=request,
+        )
+        db.commit()
+    return success(data, "手工充值成功" if created else "请求已处理")
+
+
+@router.post("/wallets/{merchant_id}/manual-gift", summary="管理员手工赠送")
+@operation_log(module="商户账户", action="手工赠送", perm_code="payment:wallet:manage")
+def manual_gift(
+    request: Request,
+    merchant_id: int,
+    payload: dict,
+    db: Session = Depends(get_business_db),
+    auth: AuthContext = Depends(require_perm("payment:wallet:manage")),
+):
+    merchant = db.get(Merchant, merchant_id)
+    if merchant is None:
+        raise NotFoundError("商户不存在")
+    reason = str(payload.get("reason") or "").strip()
+    if not reason:
+        raise BusinessError("请填写赠送原因")
+    data, created = _manual_credit(
+        db,
+        auth,
+        merchant=merchant,
+        amount=payload.get("amount"),
+        bill_type=BILL_ADMIN_GIFT,
+        reason=reason,
+        evidence_no="",
+        request_id=str(payload.get("request_id") or ""),
+    )
+    if created:
+        _audit(
+            db,
+            auth,
+            "wallet.manual_gift",
+            merchant_id=merchant.id,
+            target_type="merchant_wallet",
+            target_id=str(merchant.id),
+            detail=f"amount={payload.get('amount')};reason={reason}",
+            request=request,
+        )
+        db.commit()
+    return success(data, "手工赠送成功" if created else "请求已处理")

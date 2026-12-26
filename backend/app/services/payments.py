@@ -30,6 +30,7 @@ from app.models import (
 from app.services.notifications import deliver_notification_url
 from app.services.providers import get_provider
 from app.services.urls import validate_callback_url
+from app.services.wallets import credit_online_recharge
 
 ACTIVE_PAYMENT_STATUSES = {
     "pending",
@@ -121,6 +122,8 @@ def create_payment(
     return_url: str = "",
     extra_data: str = "",
     expires_in: int | None = None,
+    business_type: str = "payment",
+    beneficiary_merchant_id: int | None = None,
 ) -> Payment:
     merchant_order_no = (merchant_order_no or "").strip()
     if not merchant_order_no or len(merchant_order_no) > 128:
@@ -132,6 +135,10 @@ def create_payment(
         raise bad_request("实付金额必须大于零")
     if currency != "CNY":
         raise bad_request("首版仅支持 CNY")
+    if business_type not in {"payment", "recharge"}:
+        raise bad_request("支付单类型不正确")
+    if business_type == "recharge" and not beneficiary_merchant_id:
+        raise bad_request("充值单缺少目标商户")
     snap = snapshot_of(publication)
     channels = snap.get("channels", [])
     if channel:
@@ -151,9 +158,13 @@ def create_payment(
     )
     if existing:
         raise conflict("商户订单号已存在", "ORDER_NO_EXISTS")
-    domains = snap.get("allowed_domains", [])
-    notify_url = validate_callback_url(notify_url or snap.get("default_notify_url", ""), domains)
-    return_url = validate_callback_url(return_url or snap.get("default_return_url", ""), domains)
+    if business_type == "recharge":
+        notify_url = ""
+        return_url = ""
+    else:
+        domains = snap.get("allowed_domains", [])
+        notify_url = validate_callback_url(notify_url or snap.get("default_notify_url", ""), domains)
+        return_url = validate_callback_url(return_url or snap.get("default_return_url", ""), domains)
     if expires_in is None:
         expires_in = int(snap.get("timeout_minutes", 5)) * 60
     if expires_in < 60 or expires_in > 86400:
@@ -163,6 +174,8 @@ def create_payment(
         public_id=new_token("pay_", 14),
         order_no=_order_no(db),
         merchant_id=publication.merchant_id,
+        business_type=business_type,
+        beneficiary_merchant_id=beneficiary_merchant_id if business_type == "recharge" else None,
         app_id=publication.app_id,
         app_public_id=publication.app_public_id,
         merchant_order_no=merchant_order_no,
@@ -361,6 +374,16 @@ def signed_return_url(
     return _append_query(payment.return_url, callback_params(payment, publication, key))
 
 
+def _beneficiary_name(payment: Payment) -> str:
+    if payment.business_type != "recharge":
+        return ""
+    try:
+        data = json.loads(payment.extra_data or "{}")
+    except (TypeError, ValueError):
+        return ""
+    return str(data.get("beneficiary_merchant_name") or "")[:100]
+
+
 def serialize_payment(payment: Payment) -> dict:
     return {
         "id": payment.id,
@@ -378,6 +401,9 @@ def serialize_payment(payment: Payment) -> dict:
         "qrcode_name": payment.qrcode_name,
         "qr_mode": payment.qr_mode,
         "fee_amount": payment.fee_amount,
+        "business_type": payment.business_type,
+        "beneficiary_merchant_id": payment.beneficiary_merchant_id,
+        "beneficiary_merchant_name": _beneficiary_name(payment),
         "refunded_amount": payment.refunded_amount,
         "refund_pending_amount": payment.refund_pending_amount,
         "notify_acknowledged": payment.notify_acknowledged,
@@ -552,7 +578,10 @@ def create_scan_payment(
     param: str = "",
     notify_url: str = "",
     return_url: str = "",
+    extra_data: str = "",
     expires_in: int | None = None,
+    business_type: str = "payment",
+    beneficiary_merchant_id: int | None = None,
 ) -> tuple[Payment, PaymentAttempt]:
     """按旧平台规则选个人收款码，分配唯一实付金额并立即创建支付尝试。"""
     any_codes, fixed_codes = scan_qrcode_candidates(publication, channel_type)
@@ -584,7 +613,10 @@ def create_scan_payment(
                         param=param,
                         notify_url=notify_url,
                         return_url=return_url,
+                        extra_data=extra_data,
                         expires_in=expires_in,
+                        business_type=business_type,
+                        beneficiary_merchant_id=beneficiary_merchant_id,
                     )
                     attempt = start_attempt(
                         db,
@@ -623,7 +655,10 @@ def create_scan_payment(
                 param=param,
                 notify_url=notify_url,
                 return_url=return_url,
+                extra_data=extra_data,
                 expires_in=expires_in,
+                business_type=business_type,
+                beneficiary_merchant_id=beneficiary_merchant_id,
             )
             attempt = start_attempt(
                 db,
@@ -637,6 +672,83 @@ def create_scan_payment(
         if _scan_payment_exists(db, publication, merchant_order_no):
             raise conflict("商户订单号已存在", "ORDER_NO_EXISTS")
         raise conflict("该固定金额正在支付中，请稍后重试", "AMOUNT_BUSY")
+
+
+def create_recharge_order(
+    db: Session,
+    publication: AppPublication,
+    *,
+    beneficiary_merchant_id: int,
+    amount: int,
+    beneficiary_merchant_name: str = "",
+    channel_type: int | None = None,
+    request_no: str = "",
+) -> Payment:
+    if publication.app_status != "active" or publication.merchant_status != "active":
+        raise conflict("充值收款配置不可用", "RECHARGE_UNAVAILABLE")
+    if amount <= 0:
+        raise bad_request("充值金额必须大于零")
+    snap = snapshot_of(publication)
+    channels = [
+        c for c in snap.get("channels", []) if int(c.get("channel_type") or 0) in {1, 2, 4}
+    ]
+    if not channels:
+        raise conflict("充值收款方式未配置", "RECHARGE_UNAVAILABLE")
+    if channel_type is None:
+        channel_type = int(channels[0]["channel_type"])
+    if channel_type not in {1, 2, 4} or not any(
+        int(c.get("channel_type") or 0) == channel_type for c in channels
+    ):
+        raise conflict("充值收款方式不可用", "RECHARGE_UNAVAILABLE")
+    suffix = (request_no or "").strip()
+    if (
+        not suffix
+        or len(suffix) > 80
+        or any(
+            ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+            for ch in suffix
+        )
+    ):
+        suffix = new_token("", 14)
+    merchant_order_no = f"rc_{beneficiary_merchant_id}_{suffix}"[:128]
+    existing = db.scalar(
+        select(Payment).where(
+            Payment.app_id == publication.app_id,
+            Payment.merchant_order_no == merchant_order_no,
+        )
+    )
+    if existing is not None:
+        if (
+            existing.business_type == "recharge"
+            and existing.beneficiary_merchant_id == beneficiary_merchant_id
+            and existing.order_amount == amount
+        ):
+            return existing
+        raise conflict("充值请求号已存在", "ORDER_NO_EXISTS")
+    extra_data = json.dumps(
+        {"beneficiary_merchant_name": (beneficiary_merchant_name or "")[:100]},
+        ensure_ascii=False,
+    )
+    kwargs = {
+        "merchant_order_no": merchant_order_no,
+        "amount": amount,
+        "currency": "CNY",
+        "description": "账户充值",
+        "channel_type": channel_type,
+        "notify_url": "",
+        "return_url": "",
+        "extra_data": extra_data,
+        "expires_in": int(snap.get("timeout_minutes", 5)) * 60,
+        "business_type": "recharge",
+        "beneficiary_merchant_id": beneficiary_merchant_id,
+    }
+    if has_personal_qr_channel(publication, channel_type):
+        payment, _attempt = create_scan_payment(db, publication, **kwargs)
+    else:
+        payment = create_payment(db, publication, **kwargs)
+        start_attempt(db, payment, publication, channel_type=channel_type)
+    db.flush()
+    return payment
 
 
 def _notification_url(publication: AppPublication) -> tuple[str, dict]:
@@ -691,6 +803,7 @@ def confirm_payment(
         raise conflict("渠道币种与支付单不一致", "CURRENCY_MISMATCH")
     now = now_utc()
     fee = fee_for(payment.amount, payment.fee_bps)
+    is_recharge = payment.business_type == "recharge"
     updated = db.execute(
         update(Payment)
         .where(
@@ -705,7 +818,7 @@ def confirm_payment(
             finalized_at=now,
             updated_at=now,
             fee_amount=fee,
-            notify_acknowledged=not bool(payment.notify_url),
+            notify_acknowledged=is_recharge or not bool(payment.notify_url),
             version=payment.version + 1,
         )
         .execution_options(synchronize_session=False)
@@ -731,6 +844,10 @@ def confirm_payment(
         attempt.provider_order_id = provider_transaction_id
         attempt.completed_at = now
         attempt.updated_at = now
+    if is_recharge:
+        credit_online_recharge(db, payment)
+        db.flush()
+        return payment
     publication = db.get(AppPublication, payment.app_id)
     if publication is None:
         raise conflict("应用配置不可用")
@@ -875,6 +992,115 @@ def _record_synchronous_notification(
     return job, True
 
 
+def _supplement_recharge(
+    db: Session,
+    payment: Payment,
+    *,
+    reason: str,
+    evidence_no: str,
+    operator_user_id: int | None,
+    operator_email: str,
+    operator_display_name: str,
+) -> tuple[Payment, int | None]:
+    db.refresh(payment)
+    payment_id = payment.id
+    payment_public_id = payment.public_id
+    merchant_id = payment.merchant_id
+    app_id = payment.app_id
+    previous_status = payment.status
+    if payment.status == "succeeded":
+        db.add(
+            _manual_completion_row(
+                payment_id=payment_id,
+                payment_public_id=payment_public_id,
+                merchant_id=merchant_id,
+                app_id=app_id,
+                previous_status=previous_status,
+                outcome="already_succeeded",
+                reason=reason,
+                evidence_no=evidence_no,
+                operator_user_id=operator_user_id,
+                operator_email=operator_email,
+                operator_display_name=operator_display_name,
+                notification_job_id=None,
+                delivery={"request_method": "MANUAL", "finished_at": now_utc()},
+                error_message="订单已成功，无需补单",
+            )
+        )
+        db.commit()
+        raise conflict("订单已成功，无需补单", "PAYMENT_ALREADY_PAID")
+    if payment.status not in SUPPLEMENTABLE_STATUSES:
+        db.add(
+            _manual_completion_row(
+                payment_id=payment_id,
+                payment_public_id=payment_public_id,
+                merchant_id=merchant_id,
+                app_id=app_id,
+                previous_status=previous_status,
+                outcome="state_conflict",
+                reason=reason,
+                evidence_no=evidence_no,
+                operator_user_id=operator_user_id,
+                operator_email=operator_email,
+                operator_display_name=operator_display_name,
+                notification_job_id=None,
+                delivery={"request_method": "MANUAL", "finished_at": now_utc()},
+                error_message=f"当前支付状态：{payment.status}",
+            )
+        )
+        db.commit()
+        raise conflict("当前支付状态不允许补单", "PAYMENT_STATE_CONFLICT")
+    try:
+        payment = confirm_payment(
+            db,
+            payment,
+            provider_transaction_id=f"manual:{operator_user_id or 'unknown'}"[:120],
+        )
+        db.add(
+            _manual_completion_row(
+                payment_id=payment_id,
+                payment_public_id=payment_public_id,
+                merchant_id=merchant_id,
+                app_id=app_id,
+                previous_status=previous_status,
+                outcome="succeeded",
+                reason=reason,
+                evidence_no=evidence_no,
+                operator_user_id=operator_user_id,
+                operator_email=operator_email,
+                operator_display_name=operator_display_name,
+                notification_job_id=None,
+                delivery={"request_method": "MANUAL", "finished_at": now_utc()},
+                error_message="",
+            )
+        )
+        db.commit()
+        db.refresh(payment)
+        return payment, None
+    except AppError as exc:
+        db.rollback()
+        db.add(
+            _manual_completion_row(
+                payment_id=payment_id,
+                payment_public_id=payment_public_id,
+                merchant_id=merchant_id,
+                app_id=app_id,
+                previous_status=previous_status,
+                outcome="state_conflict",
+                reason=reason,
+                evidence_no=evidence_no,
+                operator_user_id=operator_user_id,
+                operator_email=operator_email,
+                operator_display_name=operator_display_name,
+                notification_job_id=None,
+                delivery={"request_method": "MANUAL", "finished_at": now_utc()},
+                error_message=str(exc)[:500],
+            )
+        )
+        db.commit()
+        raise
+
+
 def supplement_payment(
     db: Session,
     payment: Payment,
@@ -885,8 +1111,18 @@ def supplement_payment(
     operator_email: str = "",
     operator_display_name: str = "",
 ) -> tuple[Payment, int | None]:
-    """商户控制台补单：同步通知商户成功后才确认支付。"""
+    """商户控制台补单：普通支付同步通知成功后确认，充值单直接确认并入账。"""
     db.refresh(payment)
+    if payment.business_type == "recharge":
+        return _supplement_recharge(
+            db,
+            payment,
+            reason=reason,
+            evidence_no=evidence_no,
+            operator_user_id=operator_user_id,
+            operator_email=operator_email,
+            operator_display_name=operator_display_name,
+        )
     if payment.status == "succeeded":
         raise conflict("订单已成功，无需补单", "PAYMENT_ALREADY_PAID")
     if payment.status not in SUPPLEMENTABLE_STATUSES:
@@ -1115,6 +1351,8 @@ def create_refund(
     db.refresh(payment)
     if payment.status != "succeeded":
         raise conflict("只有已收款的支付才能退款", "PAYMENT_NOT_REFUNDABLE")
+    if payment.business_type == "recharge":
+        raise conflict("充值单不支持系统退款", "RECHARGE_NOT_REFUNDABLE")
     if amount <= 0:
         raise bad_request("退款金额必须大于零")
     if merchant_refund_no:

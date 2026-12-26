@@ -6,6 +6,9 @@
       <el-select v-model="filters.status" clearable placeholder="全部状态" style="width: 125px">
         <el-option v-for="(label, key) in paymentStatus" :key="key" :label="label" :value="key" />
       </el-select>
+      <el-select v-model="filters.business_type" clearable placeholder="全部类型" style="width: 125px">
+        <el-option label="普通支付" value="payment" /><el-option label="充值收款" value="recharge" />
+      </el-select>
       <el-select v-model="filters.channel" clearable placeholder="全部渠道" style="width: 125px">
         <el-option label="微信支付" value="wechat_qr" /><el-option label="支付宝" value="alipay_qr" />
       </el-select>
@@ -32,12 +35,13 @@
           <template #default="{ row }">
             <b>{{ row.order_no }}</b>
             <div class="sub">支付单号 {{ row.payment_id }}</div>
-            <div class="sub">商户订单 {{ row.merchant_order_no }}</div>
+            <div class="sub">商户订单 {{ row.merchant_order_no }} <el-tag v-if="row.business_type === 'recharge'" type="warning" size="small">充值收款</el-tag></div>
           </template>
         </el-table-column>
         <el-table-column label="商户 / 应用" min-width="205">
           <template #default="{ row }">
             <div class="primary-line">{{ row.merchant_name }}</div>
+            <div v-if="row.business_type === 'recharge'" class="sub">充值商户 {{ row.beneficiary_merchant_name || '—' }}</div>
             <div class="sub">{{ row.app_name }}</div>
             <div class="sub">应用 ID {{ row.app_public_id }}</div>
           </template>
@@ -195,7 +199,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const loading = ref(false)
-const filters = reactive({ q: '', status: '', channel: '' })
+const filters = reactive({ q: '', status: '', channel: '', business_type: '' })
 const dates = ref<[string, string] | null>(null)
 const detail = reactive<any>({ visible: false, loading: false, data: null })
 const refund = reactive<any>({ visible: false, amount: '', reason: '', saving: false })
@@ -226,7 +230,7 @@ async function load() {
     const res = await http.get<any>('/payment-admin/payments', {
       params: {
         page: page.value, page_size: pageSize, q: filters.q || undefined, status: filters.status || undefined,
-        channel: filters.channel || undefined, date_from: dates.value?.[0], date_to: dates.value?.[1],
+        channel: filters.channel || undefined, business_type: filters.business_type || undefined, date_from: dates.value?.[0], date_to: dates.value?.[1],
         ...scope.scopeParams.value,
       },
     })
@@ -235,7 +239,7 @@ async function load() {
   } catch (e) { ElMessage.error((e as Error).message) } finally { loading.value = false }
 }
 function search() { page.value = 1; load() }
-function reset() { Object.assign(filters, { q: '', status: '', channel: '' }); dates.value = null; search() }
+function reset() { Object.assign(filters, { q: '', status: '', channel: '', business_type: '' }); dates.value = null; search() }
 async function openDetail(row: any) {
   detail.visible = true
   detail.loading = true

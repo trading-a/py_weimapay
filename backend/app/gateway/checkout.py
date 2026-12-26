@@ -110,6 +110,14 @@ def _render(
                 error = error or "收款二维码内容无效，请联系商户重新配置"
         else:
             qr = _qr_data_url(pay_url(payment))
+    beneficiary_merchant_name = ""
+    if payment.business_type == "recharge":
+        try:
+            beneficiary_merchant_name = str(
+                json.loads(payment.extra_data or "{}").get("beneficiary_merchant_name") or ""
+            )
+        except (TypeError, ValueError):
+            beneficiary_merchant_name = ""
     return_url_signed = ""
     if payment.status == "succeeded" and payment.return_url:
         key = decrypt_secret(snapshot_of(publication).get("key_enc"))
@@ -137,6 +145,8 @@ def _render(
             "open_app_url": _open_app_url(payment, payload),
             "expires_in": expires_in,
             "site_name": get_settings().site_name,
+            "is_recharge": payment.business_type == "recharge",
+            "beneficiary_merchant_name": beneficiary_merchant_name,
         },
     )
 

@@ -176,6 +176,8 @@ onMounted(() => { void loadChannels() })
           <template #default="{ row }">
             <span class="console-mono" style="font-weight: 600">{{ row.order_no }}</span>
             <span class="console-cell-sub console-mono">{{ row.merchant_order_no || '—' }}</span>
+            <el-tag v-if="row.business_type === 'recharge'" type="warning" size="small" style="margin-left: 6px">充值收款</el-tag>
+            <span v-if="row.business_type === 'recharge' && row.beneficiary_merchant_name" class="console-cell-sub">充值商户：{{ row.beneficiary_merchant_name }}</span>
           </template>
         </el-table-column>
         <el-table-column label="应用" min-width="150">

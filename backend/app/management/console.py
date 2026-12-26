@@ -32,6 +32,7 @@ from app.models import (
     Payment,
     PaymentAttempt,
     Refund,
+    WalletLedger,
 )
 from app.services.app_scope import resolve_app_filter, resolve_app_scope
 from app.services.auth import AuthContext, add_audit
@@ -55,12 +56,20 @@ from app.services.notifications import redact_notification_url
 from app.services.payments import (
     ACTIVE_PAYMENT_STATUSES,
     SUPPLEMENTABLE_STATUSES,
+    pay_url,
     serialize_attempt,
     serialize_payment,
     serialize_refund,
 )
+from app.services.recharge import (
+    availability as recharge_availability,
+    get_settings as get_recharge_settings,
+    serialize_settings as serialize_recharge_settings,
+    validate_amount as validate_recharge_amount,
+)
 from app.services.reports import overview, statistics as build_statistics
 from app.services.system_configs import require_app_creation, require_merchant_registration
+from app.services.wallets import grant_initial_gift, serialize_ledger, wallet_balance
 
 router = APIRouter(prefix="/api/console")
 
@@ -385,6 +394,7 @@ def approve_merchant(
         merchant.approved_at = now_utc()
         merchant.review_reason = str(payload.get("reason") or "审核通过")[:500]
         republish_merchant(db, merchant.id)
+        grant_initial_gift(db, merchant)
         add_audit(
             db,
             action="merchant.approve",
@@ -821,14 +831,17 @@ def payment_detail(
         _job_view(j, payment, job_apps.get(j.app_id)) for j in jobs
     ]
     data["manual_completions"] = [_manual_completion_view(row) for row in completions]
-    data["can_refund"] = payment.status == "succeeded" and (
-        "platform:refunds:create" in ctx.permissions if ctx.is_platform else True
+    is_recharge = payment.business_type == "recharge"
+    data["can_refund"] = (
+        not is_recharge
+        and payment.status == "succeeded"
+        and ("platform:refunds:create" in ctx.permissions if ctx.is_platform else True)
     )
     data["can_supplement"] = (
         ctx.merchant_id is not None
         and payment.merchant_id == ctx.merchant_id
         and payment.status in SUPPLEMENTABLE_STATUSES
-        and bool(payment.notify_url)
+        and (is_recharge or bool(payment.notify_url))
     )
     return {"payment": data}
 
@@ -1236,3 +1249,154 @@ def audit(
             for row in rows
         ]
     }
+
+
+def _recharge_view(payment: Payment) -> dict:
+    data = serialize_payment(payment)
+    data["pay_url"] = pay_url(payment) if payment.status in ACTIVE_PAYMENT_STATUSES else ""
+    return data
+
+
+@router.get("/wallet")
+def wallet_overview(
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx)
+    settings = get_recharge_settings(db)
+    available, reason = recharge_availability(db, settings)
+    public = serialize_recharge_settings(db, settings)
+    return {
+        "merchant_id": merchant_id,
+        "merchant_name": ctx.merchant.name if ctx.merchant else "",
+        "balance": wallet_balance(db, merchant_id),
+        "currency": "CNY",
+        "recharge": {
+            "available": available,
+            "unavailable_reason": reason,
+            "preset_amounts": public["preset_amounts"],
+            "custom_amount_enabled": public["custom_amount_enabled"],
+            "min_amount": public["min_amount"],
+            "max_amount": public["max_amount"],
+            "channels": public["channels"],
+        },
+    }
+
+
+@router.get("/wallet/ledger")
+def wallet_ledger(
+    bill_type: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx)
+    stmt = select(WalletLedger).where(WalletLedger.merchant_id == merchant_id)
+    if bill_type:
+        stmt = stmt.where(WalletLedger.bill_type == bill_type)
+    total = int(
+        db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    )
+    rows = list(
+        db.scalars(
+            stmt.order_by(WalletLedger.created_at.desc(), WalletLedger.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return {
+        "items": [serialize_ledger(row) for row in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/wallet/recharges")
+def wallet_recharges(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx)
+    stmt = select(Payment).where(
+        Payment.business_type == "recharge",
+        Payment.beneficiary_merchant_id == merchant_id,
+    )
+    total = int(
+        db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    )
+    rows = list(
+        db.scalars(
+            stmt.order_by(Payment.created_at.desc(), Payment.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return {
+        "items": [_recharge_view(row) for row in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/wallet/recharges/{payment_public_id}")
+def wallet_recharge_detail(
+    payment_public_id: str,
+    ctx: AuthContext = Depends(get_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx)
+    payment = db.scalar(
+        select(Payment).where(
+            Payment.public_id == payment_public_id,
+            Payment.business_type == "recharge",
+            Payment.beneficiary_merchant_id == merchant_id,
+        )
+    )
+    if payment is None:
+        raise not_found("充值单不存在")
+    return _recharge_view(payment)
+
+
+@router.post("/wallet/recharges")
+def create_wallet_recharge(
+    payload: dict,
+    ctx: AuthContext = Depends(csrf_auth),
+    db: Session = Depends(get_db),
+):
+    merchant_id = require_active_merchant(ctx)
+    if ctx.merchant is None or ctx.merchant.status != "active":
+        raise conflict("当前商户未启用，不能充值", "MERCHANT_UNAVAILABLE")
+    settings = get_recharge_settings(db)
+    available, reason = recharge_availability(db, settings)
+    if not available or settings is None:
+        raise conflict(reason or "充值功能暂未开放", "RECHARGE_UNAVAILABLE")
+    amount = validate_recharge_amount(settings, payload.get("amount"))
+    channel_type = payload.get("channel_type")
+    if channel_type is not None and (
+        isinstance(channel_type, bool) or channel_type not in {1, 2, 4}
+    ):
+        raise bad_request("支付方式不正确")
+    public = serialize_recharge_settings(db, settings)
+    if channel_type is not None and not any(
+        int(channel.get("channel_type") or 0) == channel_type
+        for channel in public["channels"]
+    ):
+        raise conflict("充值收款方式不可用", "RECHARGE_UNAVAILABLE")
+    result = gateway_request(
+        "POST",
+        "/internal/v1/recharges",
+        {
+            "beneficiary_merchant_id": merchant_id,
+            "beneficiary_merchant_name": ctx.merchant.name,
+            "collector_app_id": settings.collector_app_id,
+            "amount": amount,
+            "channel_type": channel_type,
+            "request_no": str(payload.get("request_no") or ""),
+        },
+    )
+    return result.get("data", result)

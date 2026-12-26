@@ -65,6 +65,7 @@ def create_merchant(
         remark=(remark or "")[:500],
         status="pending",
         owner_user_id=owner_user_id,
+        initial_gift_state="pending",
     )
     db.add(merchant)
     db.flush()
@@ -83,6 +84,7 @@ def serialize_merchant(merchant: Merchant) -> dict:
         "status": merchant.status,
         "review_reason": merchant.review_reason,
         "approved_at": iso_utc(merchant.approved_at),
+        "initial_gift_state": merchant.initial_gift_state,
         "created_at": iso_utc(merchant.created_at),
     }
 

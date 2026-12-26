@@ -128,7 +128,7 @@ onMounted(() => { void load() })
     <div v-if="payment" v-loading="loading" element-loading-text="正在刷新支付单详情…" class="payment-detail__content">
       <ConsolePageHeader>
         <template #title>支付单 <span class="console-mono payment-detail__number">{{ payment.order_no }}</span></template>
-        <template #description>{{ payment.description || '无订单说明' }} · {{ payment.merchant_name }} / {{ payment.app_name }}</template>
+        <template #description>{{ payment.description || '无订单说明' }} · {{ payment.merchant_name }} / {{ payment.app_name }} <el-tag v-if="payment.business_type === 'recharge'" type="warning" size="small">充值收款</el-tag><span v-if="payment.business_type === 'recharge'"> · 充值商户：{{ payment.beneficiary_merchant_name || '—' }}</span></template>
         <template #actions>
           <el-button @click="router.push('/console/payments')">返回支付订单</el-button>
           <el-button v-if="payment.can_supplement" type="warning" @click="openSupplement">补单</el-button>
@@ -225,7 +225,7 @@ onMounted(() => { void load() })
         </el-table>
       </section>
 
-      <section class="console-card">
+      <section v-if="payment.business_type !== 'recharge'" class="console-card">
         <div class="console-card__head"><div><h3>商户通知</h3><p>通知失败不会改变已收款状态</p></div></div>
         <el-alert
           v-if="payment.status === 'succeeded' && !payment.notify_acknowledged"
@@ -317,6 +317,17 @@ onMounted(() => { void load() })
 
       <el-dialog v-model="supplementDialog" title="补单" width="500px" class="console-dialog" :close-on-click-modal="false">
         <el-alert
+          v-if="payment.business_type === 'recharge'"
+          class="console-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="补单会直接确认充值收款并入账"
+          description="确认后订单置为已支付，并给充值目标商户的账户入账；请先核实实际到账。重复补单不会重复入账。"
+          style="margin-bottom: 14px"
+        />
+        <el-alert
+          v-else
           class="console-alert"
           type="warning"
           :closable="false"

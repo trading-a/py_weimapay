@@ -14,7 +14,7 @@ from app.models import ChannelAccount, Merchant, MerchantApp, Payment, QrCode, R
 def _scope_condition(query, merchant_id: int | None):  # noqa: ANN001
     if merchant_id is not None:
         return query.where(Payment.merchant_id == merchant_id)
-    return query
+    return query.where(Payment.business_type == "payment")
 
 
 def overview(
@@ -62,6 +62,7 @@ def overview(
                 Refund.status == "succeeded",
                 Refund.completed_at.is_not(None),
                 Refund.completed_at >= start,
+                *([] if merchant_id is not None else [Payment.business_type == "payment"]),
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
                 *([] if app_id is None else [Refund.app_id == app_id]),
             )
@@ -74,13 +75,21 @@ def overview(
         if key in daily:
             daily[key]["refund_amount"] += refund.amount
             daily[key]["refund_count"] += 1
-    created_query = select(func.count(Payment.id)).where(Payment.created_at >= start)
+    created_query = select(func.count(Payment.id)).where(
+        Payment.created_at >= start,
+        *([] if merchant_id is not None else [Payment.business_type == "payment"]),
+    )
     if merchant_id is not None:
         created_query = created_query.where(Payment.merchant_id == merchant_id)
     if app_id is not None:
         created_query = created_query.where(Payment.app_id == app_id)
     created_count = int(db.scalar(created_query) or 0)
-    recent_query = select(Payment).order_by(Payment.created_at.desc()).limit(6)
+    recent_query = (
+        select(Payment)
+        .where(*([] if merchant_id is not None else [Payment.business_type == "payment"]))
+        .order_by(Payment.created_at.desc())
+        .limit(6)
+    )
     if merchant_id is not None:
         recent_query = recent_query.where(Payment.merchant_id == merchant_id)
     if app_id is not None:
@@ -143,6 +152,7 @@ def statistics(
         db.scalars(
             select(Payment).where(
                 Payment.created_at >= start,
+                *([] if merchant_id is not None else [Payment.business_type == "payment"]),
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
                 *([] if not channel else [Payment.channel == channel]),
                 *([] if app_id is None else [Payment.app_id == app_id]),
@@ -161,6 +171,7 @@ def statistics(
                 Payment.paid_at.is_not(None),
                 Payment.paid_at >= start,
                 Payment.status == "succeeded",
+                *([] if merchant_id is not None else [Payment.business_type == "payment"]),
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
                 *([] if not channel else [Payment.channel == channel]),
                 *([] if app_id is None else [Payment.app_id == app_id]),
@@ -269,6 +280,7 @@ def statistics(
                 Refund.status == "succeeded",
                 Refund.completed_at.is_not(None),
                 Refund.completed_at >= start,
+                *([] if merchant_id is not None else [Payment.business_type == "payment"]),
                 *([] if merchant_id is None else [Payment.merchant_id == merchant_id]),
                 *([] if not channel else [Payment.channel == channel]),
                 *([] if app_id is None else [Refund.app_id == app_id]),

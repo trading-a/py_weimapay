@@ -36,7 +36,7 @@
       </span>
       <div class="channel-copy">
         <strong>{{ channel_label }}</strong>
-        <span>{{ publication.merchant_name }} / {{ publication.app_name }}</span>
+        <span>{% if is_recharge %}账户充值{% if beneficiary_merchant_name %} / {{ beneficiary_merchant_name }}{% endif %}{% else %}{{ publication.merchant_name }} / {{ publication.app_name }}{% endif %}</span>
       </div>
     </div>
 
@@ -161,6 +161,7 @@
       </button>
       <dl class="details-body" id="order-details" hidden>
         <dt>收款商户</dt><dd>{{ publication.merchant_name }}</dd>
+        {% if is_recharge %}<dt>充值商户</dt><dd>{{ beneficiary_merchant_name or '—' }}</dd>{% endif %}
         <dt>应用</dt><dd>{{ publication.app_name }}</dd>
         <dt>商户订单号</dt><dd>{{ payment.merchant_order_no }}</dd>
         <dt>平台订单号</dt><dd>{{ payment.order_no }}</dd>

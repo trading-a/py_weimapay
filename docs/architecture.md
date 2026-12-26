@@ -73,6 +73,7 @@
 - 密钥：`encrypt_secret` 用从 `WM_MASTER_KEY` 派生的 AES-GCM 密钥和固定 AAD 保存应用/渠道密钥。生产没有独立强密钥拒绝启动。密钥轮换需要重新加密，当前版本没有在线主密钥轮换流程。
 - 会话：高熵随机令牌只存 SHA-256，Cookie HttpOnly、SameSite=Lax，生产要求 Secure。每个会话有独立 CSRF token；写操作验证 `X-CSRF-Token`。
 - 回调：登记的域名内、http/https；生产禁止私有/回环地址，发送前再次解析 DNS 检查内网地址风险；禁用重定向、关闭环境代理继承、限制超时。回调的静态 MD5 与无事件号是当前协议固有限制，应有 IP/限流/监控。
+- 商户预付款账户：`pay_merchant_wallets` 每个商户一行余额，`pay_wallet_ledger` 只追加记录在线充值、管理员充值、管理员赠送和系统赠送，金额按带符号设计。充值单支付成功时的入账由网关在 `confirm_payment` 同一事务内写入；管理员手工操作和初始赠送由平台后台通过 `app/services/wallets.py` 在同一事务内写入，这是 `pay_*` 写入方规则的唯一例外，仅限这两张账户表。充值单用 `business_type='recharge'` 和 `beneficiary_merchant_id` 标识，不通知商户、不能退款、可由收款商户补单，补单仍调用 `confirm_payment`，通过支付单条件更新和流水幂等键保证只入账一次。平台全局统计排除充值单，按商户统计保留。
 - 审计：管理的关键写操作写 `ctl_audit_logs`，不记录密钥。网关不写管理表。
 - 部署：API、worker 分开进程；worker 可以多实例。没有 Redis/独立队列。租约遗失可能让同一任务再次执行，所以事件送达至少一次、商户需幂等；支付/退款状态转换有幂等条件保护。
 - 观测基线：`/healthz` 检查进程，`/readyz` 检查数据库；通知任务状态、最近 HTTP、支付尝试、退款和审计可在控制台/数据库观察。生产应把任务积压和验签失败接入监控告警。

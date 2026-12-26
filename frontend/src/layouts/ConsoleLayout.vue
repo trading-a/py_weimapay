@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import {
   ArrowDown, Bell, Cellphone, Check, DataAnalysis, Download, Expand, Fold, Grid,
   OfficeBuilding, Picture, Reading, RefreshLeft, Setting, Shop, SwitchButton,
-  Tickets, TrendCharts,
+  Tickets, TrendCharts, Wallet,
 } from '@element-plus/icons-vue'
 import BrandMark from '../components/BrandMark.vue'
 import AppScopePicker from '../components/AppScopePicker.vue'
@@ -43,6 +43,7 @@ const navGroups = computed<NavGroup[]>(() => {
       { to: '/console', label: '经营概览', icon: DataAnalysis },
       { to: '/console/statistics', label: '数据统计', icon: TrendCharts },
       { to: '/console/payments', label: '支付订单', icon: Tickets },
+      { to: '/console/wallet', label: '账户充值', icon: Wallet },
       { to: '/console/qrcodes', label: '二维码管理', icon: Picture },
       { to: '/console/refunds', label: '退款记录', icon: RefreshLeft },
       { to: '/console/notifications', label: '通知记录', icon: Bell },

@@ -104,6 +104,7 @@ cd .\platform_admin\frontend; npm run typecheck; npm run build   # build 会先�
 - 确认成功时校验金额/币种，并使用带版本的条件更新；只有成功占位者写入费用快照（`fee_amount`）并在同一事务中创建通知任务。
 - 退款按 `success_amount - refunded_amount - refund_pending_amount >= amount` 原子占用额度；从占用转为已退/释放同样是条件更新。
 - 超时或渠道结果不明保持在处理中；只有可核验的迟到成功才能把 `expired` 改为 `succeeded`。
+- 商户预付款账户由 `pay_merchant_wallets` 和 `pay_wallet_ledger` 保存。充值单（`Payment.business_type='recharge'`，`beneficiary_merchant_id` 指向目标商户）支付成功时由网关在 `confirm_payment` 同一事务内入账；管理员手工充值、手工赠送和初始赠送由平台后台直接通过 `app/services/wallets.py` 写入，这是 `pay_*` 写入方规则的唯一例外。充值单不通知商户、不能退款、可由收款商户补单，补单走 `confirm_payment`，流水幂等键保证只入账一次。平台全局统计排除充值单。
 - 后台任务使用事务发件箱（`pay_notification_jobs`）和租约令牌 + 条件 `UPDATE` 认领，不用 `SKIP LOCKED`；投递语义是至少一次。通知只有在 HTTP 2xx 且正文去空白后等于 `success` 才算送达。
 - 尽量使用可移植的 SQLAlchemy 写法：不使用数据库枚举、CHECK、JSONB/JSON 查询、窗口函数、CTE、`SKIP LOCKED`、`RETURNING`。SQLite、MySQL 5.7+、PostgreSQL 都必须可用。
 - `app/services/providers.py`（`PROVIDERS`、`TestProvider`）是渠道适配边界。正式渠道适配器必须实现创建/查询/取消/退款/验签，不能用个人账户 Cookie、截图、OCR 或客户端上报作为确认依据。
